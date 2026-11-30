@@ -42,19 +42,23 @@ def require_login() -> str:
     if user:
         return user
     users = _users()
-    st.title("🏗️ ResiBuild")
-    if not users:
-        st.error("No login is set up, so the app is locked.\n\n"
-                 "Add a `[passwords]` section to `.streamlit/secrets.toml` (local) or to "
-                 "**App settings → Secrets** (Streamlit Community Cloud). See README.md.")
-        st.stop()
-    with st.form("login"):
-        st.text_input("User name", key="_login_user")
-        st.text_input("Password", type="password", key="_login_pass")
-        st.form_submit_button("Log in", type="primary", on_click=_check)
-    if st.session_state.get("_auth_failed"):
-        st.error("User name or password is wrong.")
-    st.caption("Access is limited to invited users. Ask the developer for a login.")
+    _, mid, _ = st.columns([1, 1.1, 1])
+    with mid:
+        st.markdown("<div style='height:8vh'></div>", unsafe_allow_html=True)
+        st.markdown("## 🏗️ ResiBuild")
+        st.caption("Residential RCC building design · estimate · site")
+        if not users:
+            st.error("No login is set up, so the app is locked.\n\n"
+                     "Add a `[passwords]` section to `.streamlit/secrets.toml` (local) or to "
+                     "**App settings → Secrets** (Streamlit Community Cloud). See README.md.")
+            st.stop()
+        with st.form("login"):
+            st.text_input("User name", key="_login_user")
+            st.text_input("Password", type="password", key="_login_pass")
+            st.form_submit_button("Log in", type="primary", on_click=_check, width="stretch")
+        if st.session_state.get("_auth_failed"):
+            st.error("User name or password is wrong.")
+        st.caption("Access is limited to invited users. Ask the developer for a login.")
     st.stop()
 
 
