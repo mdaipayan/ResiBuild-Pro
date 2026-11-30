@@ -1,0 +1,423 @@
+"""Checks against hand calculations."""
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core import is456 as code
+from core.analysis import solve_continuous_beam
+from core.design import design_slab_panel, panel_case
+from core.model import Building
+from core.pipeline import run_all
+
+
+def test_two_span_beam():
+    # two equal spans, UDL w: support moment wL²/8, reactions 3wL/8, 10wL/8
+    em, r = solve_continuous_beam([4, 4], [10, 10])
+    assert math.isclose(-em[0][1], 10 * 16 / 8, rel_tol=1e-9)
+    assert list(r.round(6)) == [15, 50, 15]
+
+
+def test_three_span_beam():
+    # three equal spans: interior support moment 0.1 wL²
+    em, _ = solve_continuous_beam([5, 5, 5], [12, 12, 12])
+    assert math.isclose(-em[0][1], 0.1 * 12 * 25, rel_tol=1e-9)
+
+
+def test_ast_and_rlim():
+    # Fe415, M20: R_lim = 2.76 N/mm² (SP-16)
+    assert math.isclose(code.R_lim(20, 415), 2.76, abs_tol=0.01)
+    # Fe500, M25: 3.33
+    assert math.isclose(code.R_lim(25, 500), 3.33, abs_tol=0.02)
+    # M = 0.87 fy Ast d (1 - Ast fy / (b d fck)) must be satisfied
+    Ast = code.ast_required(100, 230, 400, 20, 415)
+    M = 0.87 * 415 * Ast * 400 * (1 - Ast * 415 / (230 * 400 * 20)) / 1e6
+    assert math.isclose(M, 100, rel_tol=1e-3)  # IS uses 4.6 (rounded)
+
+
+def test_tau_c_table19():
+    # IS 456 Table 19, M20: pt 0.5 → 0.48, pt 1.0 → 0.62
+    assert math.isclose(code.tau_c(0.5, 20), 0.48, abs_tol=0.01)
+    assert math.isclose(code.tau_c(1.0, 20), 0.62, abs_tol=0.01)
+
+
+def test_panel_cases():
+    b = Building(x_spans=[3.6, 4.2, 3.6], y_spans=[3.9, 4.5, 3.9])
+    assert panel_case(b, 1, 1)[0] == 1      # interior
+    assert panel_case(b, 0, 0)[0] == 4      # corner
+    b1 = Building(x_spans=[4.0], y_spans=[5.0])
+    assert panel_case(b1, 0, 0)[0] == 9     # single panel
+
+
+def test_slab_moment_case9():
+    b = Building(x_spans=[4.0], y_spans=[4.0], n_storeys=1)
+    p = design_slab_panel(b, 0, 0, roof=True)
+    wu = p["wu"]
+    assert math.isclose(p["moments"]["short_pos"], 0.056 * wu * 16, rel_tol=1e-6)
+
+
+def test_full_run_default_house():
+    res = run_all(Building())
+    assert res["n_revise"] == 0
+    # global equilibrium: sum of column service loads = all loads applied
+    total_cols = sum(c["P_beams"] for c in res["col_loads"])
+    total_beams = sum(sum((d + l) * L for d, l, L in zip(bl.wd, bl.wl, bl.spans)) for bl in res["lines"])
+    assert math.isclose(total_cols, total_beams, rel_tol=1e-9)
+
+
+def test_g_plus_2_runs():
+    res = run_all(Building(n_storeys=3, x_spans=[4.5, 4.5], y_spans=[4.0, 5.0, 4.0]))
+    assert res["n_members"] > 0
+
+
+# ---------------- foundations ----------------
+from core.foundations import combined, design_foundations, strap
+
+
+def _col(name, x, y, P):
+    return {"column": name, "x": x, "y": y, "P_service": P, "Pu": 1.5 * P, "type": "Edge", "P_self": 0}
+
+
+def test_combined_rectangular_centroid():
+    # textbook: P1 = 600, P2 = 900 kN at 4 m, no boundary → footing centroid on the resultant
+    b = Building(sbc=200)
+    c1, c2 = _col("A1", 0, 0, 600), _col("A2", 4, 0, 900)
+    f = combined(b, c1, c2, "X")
+    xs = [p[0] for p in f["polygon"]]
+    centre = (min(xs) + max(xs)) / 2
+    assert math.isclose(centre, 900 * 4 / 1500, abs_tol=0.01)          # x̄ = 2.4 m
+    assert f["plan_area"] >= 1.1 * 1500 / 200 - 1e-6
+    d = f["diagram"]
+    assert abs(d["V"][-1]) < 0.5 and abs(d["M"][-1]) < 1.0              # equilibrium closes
+
+
+def test_combined_trapezoidal_at_boundary():
+    # heavy column at the property line → trapezoid, wide end at the heavy column
+    b = Building(sbc=150)
+    c1, c2 = _col("A1", 0, 0, 900), _col("A2", 4, 0, 500)
+    f = combined(b, c1, c2, "X", flush1=True)
+    assert f["type"] == "Combined (trapezoidal)"
+    assert f["B1"] > f["B2"]
+    assert min(p[0] for p in f["polygon"]) >= -(b.col_D / 2000 + b.boundary_gap) - 1e-9
+
+
+def test_strap_lever_rule():
+    # R1 = P1·l / (l − e)  (moments about the interior column)
+    b = Building(sbc=150)
+    c1, c2 = _col("A1", 0, 0, 500), _col("A2", 4.5, 0, 800)
+    f = strap(b, c1, [{"dir": "X", "sign": 1, "to": c2}])
+    e = f["L"] / 2 - b.col_D / 2000
+    assert math.isclose(f["R1"], 500 * 4.5 / (4.5 - e), rel_tol=1e-9)
+    assert 1.1 * f["R1"] / f["plan_area"] <= b.sbc + 1e-6
+    d = f["diagram"]
+    assert abs(d["V"][-1]) < 0.5 and abs(d["M"][-1]) < 1.0
+
+
+def test_auto_selection_with_boundaries():
+    res = run_all(Building(boundary_left=True, boundary_bottom=True))
+    types = {f["id"]: f["type"] for f in res["footings"]}
+    assert types["SF-A1"].endswith("2 straps")                  # corner on two boundaries
+    assert all(t.startswith("Strap") for k, t in types.items() if k[3] == "A" or k.endswith("1"))
+    covered = sorted(c for f in res["footings"] for c in f["columns"])
+    assert len(covered) == len(set(covered)) == Building().n_columns   # every column exactly once
+
+
+def test_dummy_column_lever():
+    from core.foundations import dummy_column
+    b = Building(sbc=150, dummy_offset=0.6)
+    c1, c2 = _col("A1", 0, 0, 300), _col("A2", 3.6, 0, 600)
+    f = dummy_column(b, c1, {"dir": "X", "sign": 1, "to": c2}, w_plinth_u=0.0)
+    a = f["transfer"]["a"]
+    assert math.isclose(f["transfer"]["Rd"], 300 * 3.6 / (3.6 - a), rel_tol=1e-9)
+    d = f["diagram"]
+    assert abs(d["V"][-1]) < 0.5 and abs(d["M"][-1]) < 1.0
+    # hogging at the dummy column ≈ Pu1·a (column loads spread over their width → a little less)
+    assert 0.85 * 450 * a <= f["transfer"]["Mu"] <= 1.0 * 450 * a
+    # dummy footing must stay inside the property line
+    assert min(p[0] for p in f["polygon"]) >= -(b.col_D / 2000 + b.boundary_gap) - 1e-9
+
+
+# ---------------- optimiser ----------------
+def test_group_sizes_flow_through():
+    b = Building(beam_groups={"edge": [230, 500], "interior": [230, 400], "plinth": [230, 300]},
+                 col_groups={"Corner": [230, 300], "Edge": [230, 350], "Interior": [230, 450]})
+    res = run_all(b)
+    lines = {bl.name: bl for bl in res["lines"]}
+    assert lines["Beam A (X-dir) – Floor 1"].D == 500       # edge
+    assert lines["Beam B (X-dir) – Floor 1"].D == 400       # interior
+    assert lines["Beam B (X-dir) – Plinth"].D == 300        # plinth
+    sizes = {c["column"]: c["size"] for c in res["columns"]}
+    assert sizes["A1"] == (230, 300) and sizes["B2"] == (230, 450)
+
+
+def test_optimiser_not_worse_than_baseline():
+    from core.optimise import Settings, optimise
+    r = optimise(Building(), Settings(pop=10, generations=4, max_evals=60))
+    assert r.best_info["n_revise"] == 0
+    assert r.best_cost <= r.base_cost + 1e-6
+    assert r.best.fck >= 25                                  # moderate exposure minimum
+
+
+# ---------------- vibration ----------------
+def test_slab_frequency_simply_supported_plate():
+    from core.vibration import slab_frequency
+    b = Building(x_spans=[4.0], y_spans=[4.0], n_storeys=1, fck=25, slab_t=125)
+    f, d = slab_frequency(b, 0, 0, True)
+    E = 1.2 * 5000 * 5 * 1e6
+    D = E * 0.125 ** 3 / (12 * 0.96)
+    m = (0.125 * 25 + 1.5 + 0.1 * 1.5) * 1000 / 9.81
+    assert math.isclose(f, math.pi / 2 * math.sqrt(D / m) * (2 / 16), rel_tol=1e-9)
+
+
+def test_bornitz_attenuation_and_limits():
+    from core.vibration import din_limit, evdv, ppv_at
+    b = Building(road_side="Bottom (grid A)", ppv_measured=2.0, ppv_ref_distance=5.0)
+    assert math.isclose(ppv_at(b, 5.0), 2.0, rel_tol=1e-9)
+    assert ppv_at(b, 20.0) < 2.0 * (5 / 20) ** 0.5           # geometric + material damping
+    assert din_limit(5, False) == 5 and din_limit(50, False) == 15 and din_limit(5, True) == 3
+    # eVDV scales with (n·t)^0.25
+    assert math.isclose(evdv(1.0, 10, 160, 1) / evdv(1.0, 10, 10, 1), 2.0, rel_tol=1e-9)
+
+
+def test_vibration_assessment_runs():
+    from core.vibration import assess
+    b = Building(road_side="Bottom (grid A)", road_distance=4.0)
+    a = assess(b, run_all(b))
+    assert a["front"]["column"][0] == "A"                      # row A faces the road
+    assert all(3 < f["f_sys"] < 40 for f in a["floors"])
+
+
+# ---------------- 3D frame & IS 1893 ----------------
+def test_sa_g_and_period():
+    from core.seismic import sa_g
+    assert sa_g(0.05, "II (medium)") == 1 + 15 * 0.05
+    assert sa_g(0.3, "II (medium)") == 2.5
+    assert math.isclose(sa_g(1.0, "II (medium)"), 1.36)
+    assert math.isclose(sa_g(1.0, "III (soft)"), 1.67)
+
+
+def test_frame_equilibrium_and_base_shear():
+    from core.seismic import analyse
+    b = Building(n_storeys=3, seismic_zone="III")
+    s = analyse(b, run_all(b))
+    Rz = s["equilibrium"]["DL"][2]
+    assert math.isclose(Rz, s["applied_DL"], rel_tol=1e-6)
+    assert math.isclose(-s["equilibrium"]["EQX+e"][0], s["dir"]["X"]["VB"], rel_tol=1e-6)
+    assert math.isclose(-s["equilibrium"]["EQY+e"][1], s["dir"]["Y"]["VB"], rel_tol=1e-6)
+    # storey shear at the top storey equals the roof force
+    assert math.isclose(s["storeys"][-1]["Vx"], s["Q"]["X"][-1], rel_tol=1e-9)
+
+
+def test_single_storey_sway_matches_hand_formula():
+    """One-bay, ground-only frame, rigid diaphragm, beams much stiffer than columns →
+    lateral stiffness ≈ Σ 12EI/h³ of the storey above plinth (fixed-fixed columns)."""
+    from core.frame3d import build_model, reduction, solve_cases
+    b = Building(x_spans=[4.0], y_spans=[4.0], n_storeys=1, col_b=300, col_D=300, beam_b=300, beam_D=1200)
+    res = run_all(b)
+    m = build_model(b, res["lines"])
+    m.cm = {k: (2.0, 2.0) for k in range(len(m.zs))}
+    m.diaphragm = [2]
+    reduction(m)
+    U = solve_cases(m, {"P": (None, None, {("Ux", 2): 100.0})})["P"]
+    roof = [nd for (i, j, k), nd in m.nid.items() if k == 2]
+    plinth = [nd for (i, j, k), nd in m.nid.items() if k == 1]
+    drift = U[6 * roof[0]] - U[6 * plinth[0]]
+    E = 5000 * math.sqrt(b.fck) * 1000
+    I = 0.7 * 0.3 ** 4 / 12
+    h = b.floor_height
+    k_hand = 4 * 12 * E * I / h ** 3
+    # the plinth level also moves; the storey drift should be close to V / k_hand (beams nearly rigid)
+    assert 0.85 < (100.0 / k_hand) / drift < 1.15
+
+
+# ---------------- frame-based design + IS 13920 ----------------
+def test_frame_design_passes_independent_recheck():
+    from core.seismic import analyse
+    for b in (Building(), Building(n_storeys=3, seismic_zone="III", col_b=300, col_D=450)):
+        res = run_all(b)
+        assert res["basis"] == "frame" and res["n_revise"] == 0
+        s = analyse(b, res)
+        assert s["n_col_fail"] == 0 and s["n_beam_fail"] == 0
+
+
+def test_is13920_rules_applied():
+    b = Building(n_storeys=3, seismic_zone="III", col_b=300, col_D=450)
+    res = run_all(b)
+    for bm in res["beams"]:
+        for sp in bm["spans"]:
+            top = max(sp["top_left"]["area"], sp["top_right"]["area"])
+            assert sp["bottom"]["area"] >= 0.5 * top - 1e-6                 # bottom ≥ 50% top at supports
+            assert sp["shear"]["spacing_end"] <= 100                        # confined hoops near supports
+    for c in res["columns"]:
+        assert c["scwb"] is None or c["scwb"] >= 1.4                        # strong column – weak beam
+        assert c["pitch_end"] <= 100
+
+
+def test_small_columns_rejected_in_zone_iii():
+    res = run_all(Building(seismic_zone="III", col_b=230, col_D=450))
+    assert all(c["status"] == "REVISE" for c in res["columns"])          # IS 13920 minimum dimension 300 mm
+
+
+def test_footing_pressure_under_earthquake():
+    from core.framedesign import _pressure
+    # concentric: P/A ; inside kern: linear formula
+    assert math.isclose(_pressure(100, 0, 0, 2, 2), 25.0)
+    assert math.isclose(_pressure(100, 20, 0, 2, 2), 100 / 4 * (1 + 6 * 0.2 / 2))
+    # outside kern: Meyerhof effective area
+    assert math.isclose(_pressure(100, 50, 0, 2, 2), 100 / ((2 - 1.0) * 2))
+
+
+# ---------------- existing building + new floor ----------------
+def test_light_storey_equilibrium():
+    from core.seismic import analyse
+    b = Building(design_basis="Gravity only (continuous beams)")
+    r = run_all(b)
+    pts = {c["column"]: (20.0, 10.0) for c in r["col_loads"]}
+    s = analyse(b, r, check_members=False, extra={"roof_points": pts, "storey_h": 3.0})
+    assert math.isclose(s["equilibrium"]["DL"][2], s["applied_DL"], rel_tol=1e-6)
+    assert math.isclose(-s["equilibrium"]["EQX+e"][0], s["dir"]["X"]["VB"], rel_tol=1e-6)
+    assert abs(s["equilibrium"]["EQX+e"][2]) < 1e-6              # overturning couple is self-balanced
+    assert s["Wv"] == 20.0 * len(pts)
+
+
+def test_knowledge_factor_and_corrosion_reduce_capacity():
+    from core.existing import assess_all
+    base = assess_all(Building(), 14000)["options"]["A"]
+    worse = assess_all(Building(survey={"knowledge": "Limited (sizes measured, bars assumed)", "corrosion": 20}),
+                       14000)["options"]["A"]
+    assert worse["n_fail"] >= base["n_fail"]
+    assert max(r["DCR"] for r in worse["chk"]["cols"]) > max(r["DCR"] for r in base["chk"]["cols"])
+
+
+def test_new_rcc_storey_is_heavier_than_light_storey():
+    from core.existing import assess_all
+    o = assess_all(Building(), 14000)["options"]
+    fb = max(r["DCR"] for r in o["B"]["chk"]["footings"])
+    fc = max(r["DCR"] for r in o["C"]["chk"]["footings"])
+    assert fb > fc
+    # every failing column of option B gets a jacket that brings DCR ≤ 1
+    for it in o["B"]["items"]:
+        if it["Member"].startswith("Column") and it["DCR after"] == it["DCR after"]:
+            assert it["DCR after"] <= 1.0
+
+
+# ---------------- Vastu ----------------
+def test_vastu_zones_and_rotation():
+    from core.vastu import zone_of
+    b = Building(x_spans=[3.0, 3.0, 3.0], y_spans=[3.0, 3.0, 3.0])
+    assert zone_of(b, 8.5, 8.5, 0) == "NE" and zone_of(b, 0.5, 0.5, 0) == "SW"
+    assert zone_of(b, 4.5, 4.5, 0) == "C"                       # Brahmasthan
+    assert zone_of(b, 8.5, 8.5, 90) == "NW"                     # north points along +X → top-right is NW
+    assert zone_of(b, 4.5, 8.5, 0) == "N" and zone_of(b, 8.5, 4.5, 0) == "E"
+
+
+def test_vastu_suggestion_rules():
+    from core.vastu import DEFAULT_ROOMS, evaluate, suggest
+    b = Building()
+    plan = suggest(b, DEFAULT_ROOMS, 0)
+    stairs = {p for f in plan for p, r in plan[f].items() if r == "Staircase"}
+    assert len(stairs) == 1                                     # same panel on every floor
+    assert plan[0][[p for p, r in plan[0].items() if r == "Kitchen"][0]] == "Kitchen"
+    ev = evaluate(Building(vastu={"rooms": plan}))
+    kitchen_zone = next(r["zone"] for r in ev["floors"][0] if r["room"] == "Kitchen")
+    assert kitchen_zone == "SE"
+    assert ev["score_pct"] >= 85
+
+
+# ---------------- plan check (synthetic DXF) ----------------
+def _make_dxf(offset=0.0):
+    import ezdxf, io
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    xs, ys = [0, 3000, 7000], [0, 4000, 8000]
+    for x in xs:
+        for y in ys:
+            xx = x + (offset if (x == 3000 and y == 0) else 0)
+            for (a, b_), (c, d) in (((-150, -150), (150, 150)), ((-150, 150), (150, -150))):
+                msp.add_line((xx + a, y + b_), (xx + c, y + d))
+            msp.add_lwpolyline([(xx - 150, y - 150), (xx + 150, y - 150), (xx + 150, y + 150), (xx - 150, y + 150)], close=True)
+    msp.add_text("KITCHEN", dxfattribs={"height": 200, "insert": (4000, 6300)})
+    msp.add_text("3.00 M X 3.20 M", dxfattribs={"height": 150, "insert": (3900, 5900)})
+    msp.add_text("BED ROOM", dxfattribs={"height": 200, "insert": (500, 2300)})
+    msp.add_text("2.70 M X 3.50 M", dxfattribs={"height": 150, "insert": (400, 1900)})
+    msp.add_text("W", dxfattribs={"height": 200, "insert": (-600, 1800)})
+    buf = io.StringIO()
+    doc.write(buf)
+    return buf.getvalue().encode()
+
+
+def test_plancheck_dxf_grid_and_offset():
+    from core.plancheck import load, run_checks
+    plan = load(_make_dxf(offset=300), "t.dxf", None, 1000.0)
+    assert len(plan.columns) == 9
+    res = run_checks(plan)
+    assert any("300 mm off" in f["msg"] for f in res["findings"])
+    assert res["grid"]["x_spans"] == [3.0, 4.0] and res["grid"]["y_spans"] == [4.0, 4.0]
+    kitchen = [f for f in res["findings"] if "KITCHEN" in f["msg"] and "no window" in f["msg"]]
+    assert kitchen                                              # kitchen has no W tag nearby
+    bed = next(r for r in plan.rooms if r["name"] == "BED ROOM")
+    assert bed["windows"] == ["W"]
+
+
+def test_plancheck_floating_column_with_lower_floor():
+    from core.plancheck import load, run_checks
+    upper = load(_make_dxf(offset=0), "u.dxf", None, 1000.0)
+    lower = load(_make_dxf(offset=900), "l.dxf", None, 1000.0)
+    res = run_checks(upper, lower)
+    assert sum("FLOATING COLUMN" in f["msg"] for f in res["findings"]) == 1
+
+
+def test_dimension_value_parser():
+    from core.plancheck import dim_value
+    assert math.isclose(dim_value("34'-7\""), (34 + 7 / 12) * 0.3048)
+    assert math.isclose(dim_value("36'"), 36 * 0.3048)
+    assert dim_value("10.54") == 10.54 and dim_value("D1") is None
+
+
+# ---------------------------------------------------------------- heavy loads (pool / tank)
+def test_heavy_load_weight_hand_check():
+    from core import heavyload as H
+    it = {"name": "P", "kind": "Swimming pool – fibreglass shell", "level": 1, "x0": 0.5, "y0": 0.5,
+          "Lx": 2.8, "Ly": 1.7, "depth": 1.3, "bed_t": 0.10, "shell": 0.5, "upstand_h": 0.0, "tray_t": 200}
+    w = H.weight(it)
+    A = 2.8 * 1.7
+    assert abs(w["W"] - (10 * A * 1.3 + 20 * A * 0.10 + 0.5 * A)) < 1e-6
+    assert abs(w["q"] - (13 + 2 + 0.5)) < 1e-6
+
+
+def test_heavy_load_reaches_columns_and_is_conserved():
+    from dataclasses import replace
+    from core import heavyload as H
+    from core.analysis import run_full_analysis
+    b = Building(design_basis="Gravity only (continuous beams)")
+    it = H.default_item(b)
+    it.update(x0=0.5, y0=b.Ly - 2.2, support=H.SUPPORTS[1], tray_t=b.slab_t)   # no extra slab weight
+    b2 = replace(b, heavy_loads=[it])
+    _, c0 = run_full_analysis(b)
+    _, c1 = run_full_analysis(b2)
+    dP = sum(c["P_service"] for c in c1) - sum(c["P_service"] for c in c0)
+    W = H.weight(it)["W"]
+    # bending-equivalent slab-to-beam transfer is conservative: between 1.0 W and 1.4 W
+    assert W * 0.999 <= dP <= 1.4 * W
+    # columns far from the pool hardly change, columns at the pool panel change most
+    inc = {a["column"]: b_["P_service"] - a["P_service"] for a, b_ in zip(c0, c1)}
+    assert max(inc, key=inc.get) in ("A1", "A2", "B1", "B2", "C1", "C2")
+    assert inc["A4"] < 0.02 * W
+
+
+def test_heavy_load_support_slab_thicker_than_normal():
+    from dataclasses import replace
+    from core import heavyload as H
+    from core.pipeline import run_all
+    b = Building(design_basis="Gravity only (continuous beams)")
+    it = H.default_item(b)
+    it.update(x0=0.2, y0=0.2, Lx=3.4, Ly=3.6, support=H.SUPPORTS[1], tray_t=125)
+    b2 = replace(b, heavy_loads=[it])
+    a = H.assess(b2, run_all(b2), run_all(b))
+    s = a["slabs"][0]
+    assert s["status_given"] == "REVISE" and s["t_required"] >= 175
+    # outside-grid warning
+    it2 = dict(it, x0=b.Lx - 1.0, Lx=2.8, name="Out")
+    a2 = H.assess(replace(b, heavy_loads=[it2]), run_all(replace(b, heavy_loads=[it2])), run_all(b))
+    assert any("outside the column grid" in w for w in a2["warnings"])
