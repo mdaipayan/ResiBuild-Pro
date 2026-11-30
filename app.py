@@ -25,6 +25,7 @@ pages = {
         st.Page("views/loads.py", title="Loads", icon="⚖️"),
         st.Page("views/analysis.py", title="Analysis", icon="📈"),
         st.Page("views/slabs.py", title="Slab design", icon="🟦"),
+        st.Page("views/stair.py", title="Staircase design", icon="🪜"),
         st.Page("views/heavyload.py", title="Pool / tank on slab", icon="🏊"),
         st.Page("views/beams.py", title="Beam design", icon="📏"),
         st.Page("views/columns.py", title="Column design", icon="🏛️"),

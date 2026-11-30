@@ -494,3 +494,22 @@ def test_layout_options_respect_hard_rules():
         sigs.add(tuple(sorted((k, v["Bays"]) for k, v in rows.items() if k in ("Living", "Master", "Kitchen", "Bed 2"))))
         assert L.draw(o, xg, yg, "t")[:4] == b"\x89PNG"
     assert len(sigs) == len(res["options"])                                                 # options differ
+
+
+# ---------------------------------------------------------------- staircase
+def test_stair_geometry_and_hand_check():
+    from core import stair as S
+    s = S.StairInput(H=3.35, riser_max=0.175, tread=0.25, width=1.0, landing=1.0, support="b")
+    r = S.design(s)
+    g = r["geom"]
+    assert g["N"] == 20 and abs(g["R"] - 0.1675) < 1e-9 and g["flights"] == [10, 10]
+    assert abs(g["goings"][0] - 2.25) < 1e-9 and abs(r["L"] - 3.25) < 1e-9
+    # hand check of the moment for the chosen waist
+    t = r["t"] / 1000
+    sec = (0.1675 ** 2 + 0.25 ** 2) ** 0.5 / 0.25
+    wu = 1.5 * (25 * t * sec + 25 * 0.1675 / 2 + 1.0 + 3.0)
+    assert abs(r["Mu"] - wu * 3.25 ** 2 / 8) / r["Mu"] < 0.01
+    assert r["status"] == "OK" and r["ratio"] <= r["allow"] and r["tv"] <= r["tc"]
+    # a too-steep stair is flagged
+    bad = S.design(S.StairInput(riser_max=0.20, tread=0.22))
+    assert bad["status"] == "REVISE"
