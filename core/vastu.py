@@ -38,6 +38,7 @@ RULES = {
     "Parking": (["NW", "SE"], ["N", "E"], ["NE", "SW"]),
     "Balcony / verandah": (["N", "E", "NE"], ["NW"], ["SW", "S"]),
     "Open / lobby": (["C", "NE", "N", "E"], ["NW", "W", "S", "SE"], []),
+    "Swimming pool": (["NE", "N", "E"], ["NW", "W"], ["SW", "S", "SE", "C"]),
 }
 UTILITIES = {
     "Main entrance": (["N", "NE", "E"], ["NW", "W", "SE"], ["SW", "S"]),

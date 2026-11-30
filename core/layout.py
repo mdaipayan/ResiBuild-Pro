@@ -29,7 +29,8 @@ from .vastu import RULES, score as vastu_score
 # how much a missing m² hurts, by room type (bedrooms and living matter most)
 IMPORTANCE = {"Master bedroom": 1.5, "Living": 1.4, "Bedroom": 1.1, "Guest bedroom": 1.0, "Kids bedroom": 1.0,
               "Kitchen": 1.0, "Dining": 0.9, "Study": 0.8, "Toilet / bath": 0.5, "Store": 0.4, "Pooja": 0.4,
-              "Open / lobby": 0.3, "Balcony / verandah": 0.3, "Staircase": 1.0, "Parking": 0.8}
+              "Open / lobby": 0.3, "Balcony / verandah": 0.3, "Staircase": 1.0, "Parking": 0.8,
+              "Swimming pool": 0.8}
 CIRCULATION = {"Living", "Open / lobby", "Dining", "Passage"}
 WET = {"Toilet / bath"}
 TYPES = list(RULES) + ["Passage"]
@@ -38,13 +39,15 @@ TYPES = list(RULES) + ["Passage"]
 MINS = {"Living": (9.5, 2.4), "Master bedroom": (9.5, 2.4), "Bedroom": (9.5, 2.4), "Guest bedroom": (9.5, 2.4),
         "Kids bedroom": (9.5, 2.4), "Study": (7.5, 2.1), "Dining": (7.5, 2.1), "Kitchen": (5.0, 1.8),
         "Toilet / bath": (1.8, 1.2), "Pooja": (1.2, 0.9), "Store": (1.5, 1.0), "Open / lobby": (2.0, 1.0),
-        "Balcony / verandah": (2.0, 0.9), "Staircase": (4.0, 1.0), "Parking": (12.0, 2.5), "Passage": (0.0, 0.9)}
+        "Balcony / verandah": (2.0, 0.9), "Staircase": (4.0, 1.0), "Parking": (12.0, 2.5), "Passage": (0.0, 0.9),
+        "Swimming pool": (3.0, 1.5)}
 NEEDS_WINDOW = {"Living", "Master bedroom", "Bedroom", "Guest bedroom", "Kids bedroom", "Study", "Kitchen",
                 "Dining", "Toilet / bath"}
 COLOURS = {"Living": "#FFE082", "Open / lobby": "#E0E0E0", "Dining": "#FFCC80", "Kitchen": "#FFAB91",
            "Master bedroom": "#90CAF9", "Bedroom": "#BBDEFB", "Guest bedroom": "#B3E5FC", "Kids bedroom": "#B2EBF2",
            "Study": "#C5E1A5", "Toilet / bath": "#80CBC4", "Pooja": "#F8BBD0", "Store": "#D7CCC8",
-           "Balcony / verandah": "#DCEDC8", "Staircase": "#BCAAA4", "Parking": "#CFD8DC", "Passage": "#F5F5F5"}
+           "Balcony / verandah": "#DCEDC8", "Staircase": "#BCAAA4", "Parking": "#CFD8DC", "Passage": "#F5F5F5",
+           "Swimming pool": "#4FC3F7"}
 
 
 @dataclass
@@ -60,6 +63,7 @@ class Room:
     allowed: tuple = ()             # allowed bay names for this room (e.g. wet stack), empty = any
     window: bool | None = None      # None = by type
     open_sky: bool = False          # kept open area (terrace / open hall): rooms next to it get daylight
+    exclusive: bool = False         # its allowed bays are reserved: no other room may use them
 
     @property
     def min_area(self):
@@ -143,6 +147,18 @@ def rooms_from_plan(plan) -> list:
         if seen[r.name] > 1:
             r.name = f"{r.name} {seen[r.name]}"
     return out
+
+
+def pool_strip_rooms(xs, ys, depth, pool_w=2.8, pool_l=1.7, side="Top"):
+    """Rooms for a new strip of bays (default at the back = top of the sheet) holding a pool + open terrace."""
+    j = len(ys) if side == "Top" else 0
+    names = tuple(bay_name(i, j) for i in range(len(xs)))
+    total = sum(xs) * depth
+    pool = Room("Swimming pool", "Swimming pool", round(pool_w * pool_l, 1), allowed=names, window=False,
+                exclusive=True)
+    terrace = Room("Back terrace", "Open / lobby", round(max(total - pool.target, 2.0), 1), allowed=names,
+                   window=False, open_sky=True, exclusive=True)
+    return pool, terrace
 
 
 # ---------------------------------------------------------------- cells
@@ -258,16 +274,22 @@ def random_genes(xg, yg, used, partial, rng, big_rooms=0):
     return {"merges": merges, "bays": bays, "partial": parts}
 
 
-def mark_light(cells, xg, yg, sky=(), blocked=()):
+def mark_light(cells, xg, yg, sky=(), blocked=(), open_bays=()):
+    """Daylight sides: outside walls (not blocked) + 'open' if next to an open-to-sky kept room or an open
+    reserved strip (pool / terrace bays)."""
+    ob = set(open_bays)
+
+    def is_open(f):
+        return f.fixed in sky or (ob and set(f.bays) <= ob)
     for c in cells:
         e = [x for x in outside_edges(c, xg, yg) if x not in blocked]
-        if any(f.fixed in sky and f is not c and shared_edge(c, f) >= 0.9 for f in cells):
+        if not is_open(c) and any(is_open(f) and f is not c and shared_edge(c, f) >= 0.9 for f in cells):
             e.append("open")
         c.light = tuple(e)
     return cells
 
 
-def cells_from_genes(xg, yg, fixed_cells, partial, g, sky=(), blocked=()):
+def cells_from_genes(xg, yg, fixed_cells, partial, g, sky=(), blocked=(), open_bays=()):
     cells = list(fixed_cells)
     for (i, j), (a, b2) in g["merges"]:
         cells.append(Cell(xg[min(i, a)], yg[min(j, b2)], xg[max(i, a) + 1], yg[max(j, b2) + 1],
@@ -276,7 +298,7 @@ def cells_from_genes(xg, yg, fixed_cells, partial, g, sky=(), blocked=()):
         cells.extend(apply_spec(partial[b], spec))
     for (i, j), spec in sorted(g["bays"].items()):
         cells.extend(apply_spec(bay_cell(xg, yg, i, j), spec))
-    return mark_light(cells, xg, yg, sky, blocked)
+    return mark_light(cells, xg, yg, sky, blocked, open_bays)
 
 
 def mutate(g, xg, yg, partial, rng):
@@ -337,6 +359,7 @@ class Weights:
     window: float = 1.5
     access: float = 1.5
     adjacency: float = 0.8
+    reserved: tuple = ()            # bays only for rooms that list them in 'allowed'
 
 
 def unary_cost(room: Room, c: Cell, xg, yg, north, W: Weights, blocked=()):
@@ -358,6 +381,8 @@ def unary_cost(room: Room, c: Cell, xg, yg, north, W: Weights, blocked=()):
         if not c.light:
             cost += W.window * 3.0
     if room.allowed and not set(c.bays) & set(room.allowed):
+        cost += 50.0
+    if W.reserved and set(c.bays) & set(W.reserved) and not set(c.bays) <= set(room.allowed):
         cost += 50.0
     return cost
 
@@ -448,7 +473,7 @@ def _improve(rooms, cells, assign, xg, yg, north, W, blocked, passes=3):
 
 
 def _score_genes(g, rooms, xg, yg, fixed_cells, partial, north, W, blocked, sky=()):
-    cells = cells_from_genes(xg, yg, fixed_cells, partial, g, sky, blocked)
+    cells = cells_from_genes(xg, yg, fixed_cells, partial, g, sky, blocked, W.reserved)
     res = _assign(rooms, cells, xg, yg, north, W, blocked)
     if res is None:
         return None
@@ -460,7 +485,8 @@ def _score_genes(g, rooms, xg, yg, fixed_cells, partial, north, W, blocked, sky=
 def generate(xg, yg, rooms: list, north: float = 0.0, n_options: int = 4, tries: int = 1500,
              seed: int = 1, W: Weights | None = None, blocked=(), climb_steps: int = 120) -> dict:
     """Phase 1: random bay layouts. Phase 2: hill-climb the best ones (change one bay at a time)."""
-    W = W or Weights()
+    from dataclasses import replace as _rep
+    W = _rep(W or Weights(), reserved=tuple(sorted({b for r in rooms if r.exclusive for b in r.allowed})))
     rng = random.Random(seed)
     fixed_cells, used, partial, notes = _snap_fixed(rooms, xg, yg)
     sky = {r.name for r in rooms if r.keep and r.open_sky}
@@ -491,7 +517,7 @@ def generate(xg, yg, rooms: list, north: float = 0.0, n_options: int = 4, tries:
         climbed.append((cost, g))
     finals = []
     for cost, g in climbed + pool[:20]:
-        cells = cells_from_genes(xg, yg, fixed_cells, partial, g, sky, blocked)
+        cells = cells_from_genes(xg, yg, fixed_cells, partial, g, sky, blocked, W.reserved)
         res = _assign(rooms, cells, xg, yg, north, W, blocked)
         if res is None:
             continue
@@ -526,7 +552,9 @@ def describe(rooms, cells, assign, xg, yg, north, W, cost, blocked=()):
             vs.append(sc)
         size_ok = r is None or (c.area >= r.min_area * 0.98 and min(c.w, c.h) >= r.min_width * 0.98)
         win = list(c.light)
-        rows.append({"cell": ci, "Room": r.name if r else "Passage / lobby", "Type": t,
+        in_strip = bool(W.reserved) and set(c.bays) <= set(W.reserved)
+        label = r.name if r else ("Terrace (open)" if in_strip else "Passage / lobby")
+        rows.append({"cell": ci, "Room": label, "Type": t if r or not in_strip else "Open / lobby",
                      "Size (m)": f"{c.w:.2f} × {c.h:.2f}", "Area (m²)": round(c.area, 1),
                      "Target (m²)": r.target if r else None, "Zone": z, "Vastu": sc,
                      "Size OK": size_ok, "Outside wall": ",".join(win) or "—",
@@ -534,7 +562,7 @@ def describe(rooms, cells, assign, xg, yg, north, W, cost, blocked=()):
                      "Bays": ",".join(c.bays), "Kept": bool(c.fixed),
                      "x0": c.x0, "y0": c.y0, "x1": c.x1, "y1": c.y1})
     vastu_pct = 100 * np.mean([(s + 2) / 4 for s in vs]) if vs else 0
-    placed = [x for x in rows if x["Room"] != "Passage / lobby"]
+    placed = [x for x in rows if x["Room"] not in ("Passage / lobby", "Terrace (open)")]
     return {"cost": cost, "rows": rows, "vastu_pct": float(vastu_pct),
             "size_ok": sum(x["Size OK"] for x in placed), "window_ok": sum(x["Window OK"] for x in placed),
             "n": len(placed), "access_fail": det["access_fail"], "adjacency": det["adjacency"],
@@ -566,7 +594,7 @@ def draw(option: dict, xg, yg, title: str = "", north: float = 0.0, road: str = 
                 d.line([(k, y1 - 3), (min(k + 10, x1), y1 - 13)], fill="#90A4AE", width=1)
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         lines = [r["Room"], r["Size (m)"] + " m"]
-        if r["Vastu"] is not None and r["Room"] != "Passage / lobby":
+        if r["Vastu"] is not None and r["Room"] not in ("Passage / lobby", "Terrace (open)"):
             mark = "✓" if r["Vastu"] >= 1 else ("✗" if r["Vastu"] < 0 else "•")
             lines.append(f"{r['Zone']} {mark}")
         if not r["Window OK"]:

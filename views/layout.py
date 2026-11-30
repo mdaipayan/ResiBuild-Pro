@@ -85,7 +85,7 @@ st.caption("Read from the plan — edit freely. **Keep** = stays where it is now
            "**Open to sky** = rooms beside it get daylight. **Allowed bays** = e.g. toilets only over the toilets "
            f"below (bays: {', '.join(bays)}). Add rows for new rooms.")
 df = pd.DataFrame(ss[pkey])
-for col, dv in (("allowed", ()), ("window", None), ("open_sky", False)):
+for col, dv in (("allowed", ()), ("window", None), ("open_sky", False), ("exclusive", False)):
     if col not in df:
         df[col] = [dv] * len(df)
 df["allowed"] = df["allowed"].apply(lambda v: ", ".join(v) if isinstance(v, (list, tuple)) else (v or ""))
@@ -93,7 +93,7 @@ df["window"] = df["window"].apply(lambda v: "Yes" if v is True else "No" if v is
                                   (v if v in ("Auto", "Yes", "No") else "Auto"))
 df.insert(0, "use", True)
 ed = st.data_editor(
-    df[["use", "name", "type", "target", "keep", "open_sky", "allowed", "window", "x", "y", "w", "h"]],
+    df[["use", "name", "type", "target", "keep", "open_sky", "allowed", "exclusive", "window", "x", "y", "w", "h"]],
     num_rows="dynamic", hide_index=True, width="stretch", key="lo_ed",
     column_config={
         "use": st.column_config.CheckboxColumn("Use", default=True, width="small"),
@@ -103,11 +103,15 @@ ed = st.data_editor(
         "keep": st.column_config.CheckboxColumn("Keep", default=False, width="small"),
         "open_sky": st.column_config.CheckboxColumn("Open to sky", default=False, width="small"),
         "allowed": st.column_config.TextColumn("Allowed bays", width="small"),
+        "exclusive": st.column_config.CheckboxColumn("Reserve bays", default=False, width="small",
+                                                     help="Its allowed bays are only for such rooms "
+                                                          "(e.g. pool strip)"),
         "window": st.column_config.SelectboxColumn("Needs window", options=["Auto", "Yes", "No"], default="Auto",
                                                    width="small"),
         "x": None, "y": None, "w": None, "h": None,
     })
 recs = ed.fillna({"use": True, "name": "", "type": "Bedroom", "target": 10.0, "keep": False, "open_sky": False,
+                  "exclusive": False,
                   "allowed": "", "window": "Auto", "x": 0.0, "y": 0.0, "w": 0.0, "h": 0.0}).to_dict("records")
 ss[f"{pkey}_cur"] = [{k: v for k, v in r.items() if k != "use"} | {
     "allowed": r["allowed"], "window": r["window"]} for r in recs]
@@ -119,12 +123,42 @@ for r in recs:
     rooms.append(L.Room(name=str(r["name"]), type=r["type"], target=float(r["target"]), keep=bool(r["keep"]),
                         x=float(r["x"]), y=float(r["y"]), w=float(r["w"]), h=float(r["h"]),
                         allowed=allowed, window={"Yes": True, "No": False}.get(r["window"]),
-                        open_sky=bool(r["open_sky"])))
+                        open_sky=bool(r["open_sky"]), exclusive=bool(r["exclusive"])))
 bad_keep = [r.name for r in rooms if r.keep and (r.w <= 0 or r.h <= 0)]
 if bad_keep:
     st.warning(f"Keep is ticked for {', '.join(bad_keep)} but its position is unknown (added by hand) — "
                "untick Keep or it is left out.")
     rooms = [r for r in rooms if r.name not in bad_keep]
+
+with st.expander("🏊 Swimming pool / back strip outside the grid"):
+    st.markdown("A pool on the floor must sit on its **own columns** (7–8 t of water). If it is outside the grid "
+                "(e.g. a back strip behind the balcony), add that strip as a new row of bays: the columns at its "
+                "edge come down to new footings. Then check the support on the **Pool / tank on slab** page.")
+    p1, p2, p3, p4 = st.columns(4)
+    depth = p1.number_input("Strip depth (m)", 1.5, 6.0, 3.4, 0.1, key="lo_pool_d",
+                            help="Yogesh plan: balcony 0.89 m + back strip 8'-3\" (2.51 m) ≈ 3.4 m")
+    pw = p2.number_input("Pool length (m)", 1.0, 10.0, 2.8, 0.1, key="lo_pool_w")
+    pl = p3.number_input("Pool width (m)", 1.0, 6.0, 1.7, 0.1, key="lo_pool_l")
+    side = p4.selectbox("Strip at", ["Top", "Bottom"], key="lo_pool_side",
+                        help="Top = back of the sheet (north when north is up)")
+    if st.button("➕ Add strip with pool + terrace"):
+        pool, ter = L.pool_strip_rooms(xs, ys, depth, pw, pl, side)
+        new_ys = (ys + [depth]) if side == "Top" else ([depth] + ys)
+        if side == "Bottom":      # existing kept rooms move up by the strip depth
+            for r in ss[f"{pkey}_cur"]:
+                r["y"] = float(r.get("y") or 0) + depth
+        ss.setdefault("_keep", {})["lo_y"] = ", ".join(f"{v:.2f}" for v in new_ys)
+        ss.pop("lo_y", None)
+        base = [r for r in ss[f"{pkey}_cur"] if r["name"] not in ("Swimming pool", "Back terrace")]
+        for rm in (pool, ter):
+            d = asdict(rm)
+            d["allowed"] = ", ".join(rm.allowed)
+            d["window"] = "No"
+            base.append(d)
+        ss[pkey] = base
+        ss[f"{pkey}_cur"] = base
+        ss.pop("lo_ed", None)
+        st.rerun()
 
 free_area = (xg[-1] * yg[-1]) - sum(r.w * r.h for r in rooms if r.keep)
 need = sum(r.target for r in rooms if not r.keep)
@@ -152,7 +186,7 @@ with st.expander("⚖️ Priorities and search"):
                                             ["N", "S", "E", "W"], kv("lo_blk", []), key="lo_blk",
                                             help="Sides of the grid, after the north angle is ignored: "
                                                  "N = top, S = bottom, E = right, W = left of the sheet."))
-tries, steps = {"Quick": (600, 60), "Normal": (1500, 120), "Thorough": (4000, 250)}[effort]
+tries, steps = {"Quick": (700, 60), "Normal": (2500, 150), "Thorough": (6000, 300)}[effort]
 
 sig = repr((xs, ys, north, [asdict(r) for r in rooms], asdict(Wt), n_opt, effort, blocked))
 if st.button("🧩 Generate layout options", type="primary") or (ss.get("lo_sig") == sig and "lo_res" in ss):
