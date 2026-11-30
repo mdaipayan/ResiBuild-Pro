@@ -104,6 +104,13 @@ EXTRA = {
     "Balcony / cantilever": ("Orange", {
         "English": ("Balcony cantilever", "Long cantilever — needs proper back-span and top steel."),
         "Hinglish": ("Balcony (cantilever)", "Lamba cantilever hai – andar tak beam/saria (top steel) chahiye.")}),
+    "Road traffic vibration": ("Orange", {
+        "English": ("Road traffic vibration", "Heavy vehicles near the house shake the floors. Long spans make it "
+                                              "worse — stiffer beams / extra columns, flexible waterproofing for the "
+                                              "pool, and a crack check of the ground floor are needed."),
+        "Hinglish": ("Road ki vibration", "Bhari gaadiyon se floor hilta hai. Lambe span me zyada – beam majboot / "
+                                          "extra column, pool ki waterproofing flexible, aur GF ki cracks check "
+                                          "karni padegi.")}),
     "Blank point": ("Grey", {"English": ("New point", "Write here"), "Hinglish": ("Naya point", "Yahan likho")}),
 }
 
