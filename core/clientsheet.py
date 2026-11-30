@@ -243,6 +243,28 @@ def ordered(points: list, renumber: bool = False) -> list:
     return shown
 
 
+def set_marker(points: list, no, x: float, y: float, mode: str = "replace") -> list:
+    """Return a copy of points with the marker of point `no` replaced (or one added) at (x %, y %)."""
+    out = []
+    for p in points:
+        p = dict(p)
+        if str(p.get("no")) == str(no) or (isinstance(no, (int, float)) and _num(p.get("no")) == float(no)):
+            pos = f"{x:.1f},{y:.1f}"
+            if mode == "add" and str(p.get("markers") or "").strip():
+                p["markers"] = f"{p['markers']}; {pos}"
+            else:
+                p["markers"] = pos
+        out.append(p)
+    return out
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return -1.0
+
+
 def parse_markers(s) -> list:
     out = []
     for part in str(s or "").split(";"):

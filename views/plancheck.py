@@ -198,6 +198,64 @@ with t5:
                       key=f"{skey}_renum")
     pts = CS.ordered(pts, renum)                   # legend, markers and message all follow this order
 
+    with st.expander("📍 Place a marker by clicking on the plan", expanded=False):
+        import plotly.graph_objects as _go
+        opts = {f"{p['no']} – {p['title']}": p["no"] for p in pts}
+        if opts:
+            c_a, c_b = st.columns([3, 2])
+            which = c_a.selectbox("Point", list(opts), key=f"{skey}_pick")
+            mode = c_b.radio("Click will", ["Move marker here", "Add another marker"], horizontal=True,
+                             key=f"{skey}_mode")
+            small = _Image.open(_io.BytesIO(plan.raw.png)).convert("RGB")
+            small.thumbnail((1100, 1100))
+            fig = _go.Figure()
+            fig.add_layout_image(dict(source=small, xref="x", yref="y", x=0, y=0, sizex=100, sizey=100,
+                                      sizing="stretch", layer="below"))
+            gx = [i / 1.0 for i in range(0, 101) for _ in range(0, 101)]
+            gy = [j / 1.0 for _ in range(0, 101) for j in range(0, 101)]
+            fig.add_trace(_go.Scattergl(x=gx, y=gy, mode="markers", hoverinfo="x+y", name="click",
+                                        marker=dict(size=9, color="rgba(0,0,0,0)"), showlegend=False,
+                                        selected=dict(marker=dict(color="rgba(0,0,0,0)")),
+                                        unselected=dict(marker=dict(opacity=0))))
+            for p in pts:
+                ms = CS.parse_markers(p.get("markers"))
+                if ms:
+                    fig.add_trace(_go.Scatter(
+                        x=[m[0] for m in ms], y=[m[1] for m in ms], mode="markers+text", showlegend=False,
+                        marker=dict(size=22, color=CS.COLOURS.get(p.get("colour"), "#455A64"),
+                                    line=dict(color="white", width=2)),
+                        text=[str(p["no"])] * len(ms), textfont=dict(color="white", size=12), hoverinfo="skip",
+                        unselected=dict(marker=dict(opacity=1), textfont=dict(color="white"))))
+            fig.update_xaxes(range=[0, 100], visible=False, constrain="domain")
+            fig.update_yaxes(range=[100, 0], visible=False, scaleanchor="x",
+                             scaleratio=small.height / small.width)
+            fig.update_layout(height=int(760 * small.height / small.width) if small.width else 700,
+                              margin=dict(l=0, r=0, t=0, b=0), dragmode=False, clickmode="event+select",
+                              plot_bgcolor="white")
+            ev = st.plotly_chart(fig, on_select="rerun", selection_mode="points", key=f"{skey}_click",
+                                 config={"displayModeBar": False}, width="stretch")
+            sel = (ev or {}).get("selection", {}).get("points", []) if isinstance(ev, dict) else \
+                getattr(getattr(ev, "selection", None), "points", []) or []
+            if sel:
+                pt = sel[0]
+                x, y = float(pt["x"]), float(pt["y"])
+                sig = (which, round(x, 1), round(y, 1), mode)
+                if st.session_state.get(f"{skey}_lastclick") != sig:
+                    st.session_state[f"{skey}_lastclick"] = sig
+                    base = st.session_state.get(f"{skey}_cur", st.session_state[skey])
+                    # pts are renumbered; map the shown number back to the row by title
+                    title = which.split(" – ", 1)[1]
+                    for row in base:
+                        if row.get("title") == title:
+                            row["markers"] = (f"{row['markers']}; {x:.1f},{y:.1f}"
+                                              if mode.startswith("Add") and str(row.get("markers") or "").strip()
+                                              else f"{x:.1f},{y:.1f}")
+                            break
+                    st.session_state[skey] = base
+                    st.session_state.pop(f"{skey}_ed", None)
+                    st.rerun()
+            st.caption("Choose the point, then click on the plan. 'Move' puts the marker there; 'Add another' keeps "
+                       "the old ones (e.g. two columns with the same problem).")
     v1, v2, v3 = st.columns(3)
     grid = v1.toggle("Show position grid (preview only)", False, key=f"{skey}_grid")
     hide_tb = v2.slider("Cut off bottom of page (title block), %", 0, 40, 0, key=f"{skey}_tb")
