@@ -449,3 +449,23 @@ def test_client_sheet_groups_and_renders():
     assert Image.open(io.BytesIO(png)).width > 1000
     msg = CS.message(pts, "Bhau", "Hinglish")
     assert "Sabse zaroori 1 aur 2" in msg and "9) Swimming pool" in msg
+
+
+# ---------------------------------------------------------------- billing
+def test_billing_words_grouping_pdf():
+    from core import billing as BL
+    assert BL.in_words(13000) == "Rupees Thirteen Thousand Only"
+    assert BL.in_words(1234567.5) == "Rupees Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven and Fifty Paise Only"
+    assert BL.in_words(25000000) == "Rupees Two Crore Fifty Lakh Only"
+    assert BL.inr(1234567) == "₹ 12,34,567" and BL.inr(500) == "₹ 500"
+    d = BL.default_doc()
+    t = BL.totals(d)
+    assert t["total"] == 13000 and t["advance"] == 6500
+    d["gst"]["on"] = True
+    assert abs(BL.totals(d)["total"] - 15340) < 1e-6
+    for kind in BL.DOC_TYPES:
+        d["type"] = kind
+        d["received"] = 6500
+        b = BL.pdf(d)
+        assert b[:4] == b"%PDF" and len(b) > 2000
+        assert "Ref: DM/" in BL.whatsapp(d)

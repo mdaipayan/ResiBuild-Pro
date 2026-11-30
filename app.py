@@ -39,6 +39,7 @@ pages = {
     "Site": [
         st.Page("views/existing.py", title="Existing building + new floor", icon="🏚️"),
         st.Page("views/site.py", title="Site management", icon="📝"),
+        st.Page("views/billing.py", title="Quotation & invoice", icon="🧾"),
         st.Page("views/report.py", title="Design report", icon="📄"),
         st.Page("views/about.py", title="Method & limits", icon="🎓"),
     ],

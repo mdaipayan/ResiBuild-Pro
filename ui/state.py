@@ -68,6 +68,7 @@ def export_project() -> str:
         "site_log": ss.site_log.astype(str).to_dict("records"),
         "receipts": ss.receipts.astype(str).to_dict("records"),
         "payments": ss.payments.astype(str).to_dict("records"),
+        "billing": ss.get("billing"),
     }
     return json.dumps(data, indent=2, ensure_ascii=False)
 
@@ -82,6 +83,9 @@ def import_project(text: str):
     if data.get("start_date"):
         ss.start_date = date.fromisoformat(data["start_date"])
     ss.productivity = data.get("productivity", {})
+    if data.get("billing"):
+        ss.billing = data["billing"]
+        ss.pop("bill_items", None)
     for key in ("site_log", "receipts", "payments"):
         if data.get(key):
             df = pd.DataFrame(data[key])
