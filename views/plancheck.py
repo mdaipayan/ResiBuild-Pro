@@ -138,7 +138,8 @@ with t5:
     skey = f"cs_{up.file_id}_{lang}"
     if h3.button("🔄 Rebuild points from findings", width="stretch") or skey not in st.session_state:
         st.session_state[skey] = CS.build_points(plan, F, lang, page_size)
-        st.session_state.pop(skey + "_msg", None)
+        for k_ in (skey + "_msg", f"{skey}_cur", f"{skey}_ed"):
+            st.session_state.pop(k_, None)
     hi = lang == "Hinglish"
     t_title = st.text_input("Sheet title", f"{client} – plan me mile points" if hi else f"{client} – points found in the plan",
                             key=f"{skey}_title")
@@ -161,6 +162,18 @@ with t5:
                             help="Keep the same number on the invoice; change R0 → R1 for each revised sheet.")
         dt = n4.date_input("Date", _dt.date.today(), key=f"{skey}_date", format="DD/MM/YYYY")
         stamp = n5.text_input("Stamp line", "Preliminary review – not for construction", key=f"{skey}_stamp")
+    qa1, qa2 = st.columns([3, 1])
+    extra = qa1.selectbox("➕ Quick add a point the reader cannot see (pool, tank, …)", list(CS.EXTRA),
+                          key=f"{skey}_extra")
+    if qa2.button("Add point", width="stretch"):
+        base = st.session_state.get(f"{skey}_cur", st.session_state[skey])
+        nxt = max([int(p.get("no") or 0) for p in base] + [0]) + 1
+        st.session_state[skey] = base + [CS.extra_point(extra, lang, nxt)]
+        st.session_state.pop(f"{skey}_ed", None)
+        st.session_state.pop(skey + "_msg", None)
+        st.rerun()
+    st.caption("A new point appears at the centre of the page (50,50). Switch on the position grid and type "
+               "its real position, e.g. `32,22`.")
     st.markdown("**Points** — tick *Show* to include. Markers are positions in % of the page: `x,y; x,y` "
                 "(switch on the position grid to read them). Add a row for your own point (e.g. the swimming pool).")
     edited = st.data_editor(
@@ -179,6 +192,7 @@ with t5:
                                      "markers": ""}).to_dict("records")]
     for k, r in enumerate(pts, 1):
         r["no"] = int(r["no"]) if r["no"] else k
+    st.session_state[f"{skey}_cur"] = pts          # keeps table edits when a quick-add point is added
 
     v1, v2, v3 = st.columns(3)
     grid = v1.toggle("Show position grid (preview only)", False, key=f"{skey}_grid")

@@ -79,6 +79,41 @@ TEXTS = {
     }),
 }
 
+# ready-made points the plan reader cannot detect (engineer adds them by hand)
+EXTRA = {
+    "Swimming pool": ("Blue", {
+        "English": ("Swimming pool", "About 7–8 tonnes. No column / beam line under it — needs its own RCC "
+                                     "support and waterproofing design."),
+        "Hinglish": ("Swimming pool", "7–8 ton wazan. Neeche column/beam ki line nahi hai – alag RCC support "
+                                      "aur waterproofing ka design chahiye.")}),
+    "Water tank on roof": ("Blue", {
+        "English": ("Water tank", "Place the tank over columns / beams, not in the middle of a slab."),
+        "Hinglish": ("Water tank", "Tank column/beam ke upar rakho, slab ke beech me nahi.")}),
+    "Ground floor check needed": ("Red", {
+        "English": ("Ground floor check", "The ground floor was built for one storey. Its columns and footings "
+                                          "must be checked before adding a floor."),
+        "Hinglish": ("GF checking zaroori", "Ground floor ek hi floor ke hisab se bana hoga – upar ka load "
+                                            "uthayega ya nahi, column aur footing check karna padega.")}),
+    "Floating column": ("Red", {
+        "English": ("Floating column", "This column has no column below it — shift it or design a transfer beam."),
+        "Hinglish": ("Floating column", "Is column ke neeche column nahi hai – shift karo ya alag beam design "
+                                        "karni padegi.")}),
+    "Staircase": ("Blue", {
+        "English": ("Staircase", "Check the stair width, riser / tread and headroom."),
+        "Hinglish": ("Seedhi (staircase)", "Seedhi ki chaudai, riser/tread aur upar ki unchai check karni hai.")}),
+    "Balcony / cantilever": ("Orange", {
+        "English": ("Balcony cantilever", "Long cantilever — needs proper back-span and top steel."),
+        "Hinglish": ("Balcony (cantilever)", "Lamba cantilever hai – andar tak beam/saria (top steel) chahiye.")}),
+    "Blank point": ("Grey", {"English": ("New point", "Write here"), "Hinglish": ("Naya point", "Yahan likho")}),
+}
+
+
+def extra_point(name: str, lang: str, no: int) -> dict:
+    colour, t = EXTRA[name]
+    title, text = t[lang]
+    return {"include": True, "no": no, "colour": colour, "title": title, "text": text, "markers": "50,50"}
+
+
 ZONE_HI = {"N": "North", "NE": "North-East", "E": "East", "SE": "South-East", "S": "South", "SW": "South-West",
            "W": "West", "NW": "North-West", "Centre": "Centre (Brahmasthan)"}
 
@@ -269,7 +304,7 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
                                   f"Date: {header['date']}" if header.get("date") else "") if x)
     stamp = str(header.get("stamp", "")).strip()
     sig_lines = sig + ([meta] if meta else []) + ([stamp] if stamp else [])
-    sig_h = (len(sig_lines) * int(fs * 1.3) + int(fs * 1.4)) if sig_lines else 0
+    sig_h = (len(sig_lines) * int(fs * 1.3) + int(fs * 2.2)) if sig_lines else 0
     H2 = max(plan.height, head_h + lines_h + foot_h + sig_h + 80)
     out = Image.new("RGB", (plan.width + LW + 60, H2), "white")
     out.paste(plan, (0, 0))
@@ -295,7 +330,7 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
                          spacing=int(fs * 0.35))
         y += foot_h
     if sig_lines:
-        y = max(y + int(fs * 0.8), H2 - sig_h - 20)
+        y = max(y + int(fs * 0.8), H2 - sig_h)
         o.line([(x0 - 10, y), (out.width - 20, y)], fill="#90A4AE", width=2)
         y += int(fs * 0.5)
         for k, line in enumerate(sig_lines):
