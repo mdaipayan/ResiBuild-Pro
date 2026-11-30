@@ -69,13 +69,18 @@ def inr(x: float) -> str:
     return ("-" if neg else "") + "₹ " + s + (f".{int(p):02d}" if p else "")
 
 
+def _engineer() -> dict:
+    from .engineer import profile, title_line
+    p = profile()
+    return {"name": p["name"], "title": title_line(p), "address": p["address"], "phone": p["phone"],
+            "email": p["email"], "payment": p["payment"]}
+
+
 def default_doc() -> dict:
     return {
         "type": "Quotation", "ref": f"DM/{date.today().year}/001", "date": date.today().isoformat(),
         "validity_days": 15,
-        "engineer": {"name": "Daipayan Mandal", "title": "M.Tech (Structures) – Civil & Structural Engineer",
-                     "address": "Ramtek, Dist. Nagpur, Maharashtra", "phone": "", "email": "",
-                     "payment": "UPI: (your UPI ID)"},
+        "engineer": _engineer(),
         "client": {"name": "Shri Yogesh Kale", "address": "Ramtek", "phone": ""},
         "project": "Structural checking and design – first floor over existing ground floor, Ramtek",
         "items": [

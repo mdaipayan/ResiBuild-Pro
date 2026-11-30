@@ -338,7 +338,10 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
     footer = textwrap.fill(str(header.get("footer", "")), wrap) if header.get("footer") else ""
     head_h = int(fs * 4.5)
     foot_h = (footer.count("\n") + 1) * int(fs * 1.35) + int(fs * 1.6) if footer else 0
-    sig = [str(header.get(k, "")).strip() for k in ("engineer", "contact")]
+    eng_full = str(header.get("engineer", "")).strip()
+    sig = [x.strip() for x in eng_full.split(",", 1)] if eng_full else []
+    if str(header.get("contact", "")).strip():
+        sig.append(str(header["contact"]).strip())
     sig = [x for x in sig if x]
     meta = " | ".join(x for x in (f"Ref: {header['ref']}" if header.get("ref") else "",
                                   f"Date: {header['date']}" if header.get("date") else "") if x)
@@ -385,7 +388,7 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
         full.paste(out, (0, 0))
         fo = ImageDraw.Draw(full)
         fo.rectangle([0, out.height, full.width, full.height], fill="#ECEFF1")
-        fo.text((16, out.height + strip // 2), meta + (f" | {sig[0]}" if sig else "")
+        fo.text((16, out.height + strip // 2), meta + (f" | {eng_full}" if eng_full else "")
                 + (f" | {stamp}" if stamp else ""), fill="#37474F", font=font(int(fs * 0.75)), anchor="lm")
         out = full
     buf = io.BytesIO()

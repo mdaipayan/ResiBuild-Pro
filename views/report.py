@@ -58,7 +58,9 @@ parts.append("## 5. Bill of quantities")
 df = boq(q, {k: tuple(v) for k, v in st.session_state.rates.items()}, st.session_state.extras, fck=b.fck)
 parts.append(df.to_markdown(index=False))
 parts.append(f"**Total: ₹ {df['Amount (₹)'].sum():,.0f}** (rates illustrative — verify with current SOR)")
-parts.append("---\n*Prepared with ResiBuild. All results must be checked and signed by a qualified structural engineer.*")
+from core.engineer import name_tag as _nt
+parts.append(f"---\n**Prepared by:** {_nt()}  \n*Prepared with ResiBuild. All results must be checked and signed by a "
+             "qualified structural engineer.*")
 body = "\n\n".join(parts)
 
 page = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{html.escape(b.name)} – design report</title>

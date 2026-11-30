@@ -154,9 +154,12 @@ with t5:
     import datetime as _dt
     with st.expander("✍️ Name tag, date and reference", expanded=True):
         n1, n2 = st.columns(2)
-        eng = n1.text_input("Your name / title", st.session_state.get("cs_eng", "Daipayan Mandal, Civil Engineer"),
-                            key="cs_eng")
-        contact = n2.text_input("Contact (optional)", st.session_state.get("cs_contact", ""), key="cs_contact")
+        from core.engineer import name_tag, profile as _prof
+        _p = _prof()
+        st.session_state.setdefault("cs_eng", name_tag(_p))
+        st.session_state.setdefault("cs_contact", " | ".join(x for x in (_p["phone"], _p["email"]) if x))
+        eng = n1.text_input("Your name / title", key="cs_eng")
+        contact = n2.text_input("Contact (optional)", key="cs_contact")
         n3, n4, n5 = st.columns([1, 1, 2])
         ref = n3.text_input("Reference no.", f"DM/{_dt.date.today().year}/001-R0", key=f"{skey}_ref",
                             help="Keep the same number on the invoice; change R0 → R1 for each revised sheet.")
