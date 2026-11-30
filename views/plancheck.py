@@ -150,6 +150,17 @@ with t5:
                            "First: ground-floor plan, footing size/depth and a site visit — then the final column "
                            "and Vastu layout.", key=f"{skey}_foot")
 
+    import datetime as _dt
+    with st.expander("✍️ Name tag, date and reference", expanded=True):
+        n1, n2 = st.columns(2)
+        eng = n1.text_input("Your name / title", st.session_state.get("cs_eng", "Daipayan Mandal, Civil Engineer"),
+                            key="cs_eng")
+        contact = n2.text_input("Contact (optional)", st.session_state.get("cs_contact", ""), key="cs_contact")
+        n3, n4, n5 = st.columns([1, 1, 2])
+        ref = n3.text_input("Reference no.", f"DM/{_dt.date.today().year}/001-R0", key=f"{skey}_ref",
+                            help="Keep the same number on the invoice; change R0 → R1 for each revised sheet.")
+        dt = n4.date_input("Date", _dt.date.today(), key=f"{skey}_date", format="DD/MM/YYYY")
+        stamp = n5.text_input("Stamp line", "Preliminary review – not for construction", key=f"{skey}_stamp")
     st.markdown("**Points** — tick *Show* to include. Markers are positions in % of the page: `x,y; x,y` "
                 "(switch on the position grid to read them). Add a row for your own point (e.g. the swimming pool).")
     edited = st.data_editor(
@@ -179,7 +190,8 @@ with t5:
         lr = cc1.slider("Keep left–right (%)", 0, 100, (0, 100), key=f"{skey}_lr")
         tb = cc2.slider("Keep top–bottom (%)", 0, 100, (0, 100), key=f"{skey}_tbk")
         crop = (lr[0], tb[0], lr[1], tb[1])
-    header = {"title": t_title, "subtitle": t_sub, "footer": t_foot}
+    header = {"title": t_title, "subtitle": t_sub, "footer": t_foot, "engineer": eng, "contact": contact,
+              "ref": ref, "date": dt.strftime("%d/%m/%Y"), "stamp": stamp}
     preview = CS.render(plan.raw.png, pts, header, crop, grid, hide_tb)
     st.image(preview, width="stretch")
     final = preview if not grid else CS.render(plan.raw.png, pts, header, crop, False, hide_tb)
@@ -189,7 +201,7 @@ with t5:
     st.markdown("**WhatsApp message**")
     mkey = skey + "_msg"
     if st.button("🔄 Rebuild message from the points") or mkey not in st.session_state:
-        st.session_state[mkey] = CS.message(pts, client, lang)
+        st.session_state[mkey] = CS.message(pts, client, lang, sign={"engineer": eng.split(",")[0], "ref": ref})
     msg = st.text_area("Edit the message", key=mkey, height=260)
     st.code(msg, language=None)
     st.caption("Copy with the icon at the top-right of the box above, or download it.")

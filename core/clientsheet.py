@@ -267,7 +267,14 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
     footer = textwrap.fill(str(header.get("footer", "")), wrap) if header.get("footer") else ""
     head_h = int(fs * 4.5)
     foot_h = (footer.count("\n") + 1) * int(fs * 1.35) + int(fs * 1.6) if footer else 0
-    H2 = max(plan.height, head_h + lines_h + foot_h + 60)
+    sig = [str(header.get(k, "")).strip() for k in ("engineer", "contact")]
+    sig = [x for x in sig if x]
+    meta = " | ".join(x for x in (f"Ref: {header['ref']}" if header.get("ref") else "",
+                                  f"Date: {header['date']}" if header.get("date") else "") if x)
+    stamp = str(header.get("stamp", "")).strip()
+    sig_lines = sig + ([meta] if meta else []) + ([stamp] if stamp else [])
+    sig_h = (len(sig_lines) * int(fs * 1.3) + int(fs * 1.4)) if sig_lines else 0
+    H2 = max(plan.height, head_h + lines_h + foot_h + sig_h + 80)
     out = Image.new("RGB", (plan.width + LW + 60, H2), "white")
     out.paste(plan, (0, 0))
     o = ImageDraw.Draw(out)
@@ -290,12 +297,32 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
         o.rectangle([x0 - 10, y, out.width - 20, y + foot_h], fill="#FFF8E1", outline="#F9A825", width=3)
         o.multiline_text((x0 + 8, y + int(fs * 0.6)), footer, fill="#5D4037", font=font(fs, True),
                          spacing=int(fs * 0.35))
+        y += foot_h
+    if sig_lines:
+        y = max(y + int(fs * 0.8), H2 - sig_h - 20)
+        o.line([(x0 - 10, y), (out.width - 20, y)], fill="#90A4AE", width=2)
+        y += int(fs * 0.5)
+        for k, line in enumerate(sig_lines):
+            is_stamp = stamp and line == stamp
+            o.text((x0, y), line, fill="#C62828" if is_stamp else ("#263238" if k == 0 else "#455A64"),
+                   font=font(int(fs * (1.0 if k == 0 else 0.85)), k == 0 or is_stamp))
+            y += int(fs * 1.3)
+    if meta:
+        # own strip under everything, so the reference never covers drawing text and survives a crop
+        strip = int(fs * 1.6)
+        full = Image.new("RGB", (out.width, out.height + strip), "white")
+        full.paste(out, (0, 0))
+        fo = ImageDraw.Draw(full)
+        fo.rectangle([0, out.height, full.width, full.height], fill="#ECEFF1")
+        fo.text((16, out.height + strip // 2), meta + (f" | {sig[0]}" if sig else "")
+                + (f" | {stamp}" if stamp else ""), fill="#37474F", font=font(int(fs * 0.75)), anchor="lm")
+        out = full
     buf = io.BytesIO()
     out.save(buf, "PNG")
     return buf.getvalue()
 
 
-def message(points: list, client: str, lang: str = "Hinglish", top: str = "1") -> str:
+def message(points: list, client: str, lang: str = "Hinglish", top: str = "1", sign: dict | None = None) -> str:
     pts = [p for p in points if p.get("include", True) and str(p.get("title", "")).strip()]
     high = [str(p["no"]) for p in pts if p.get("colour") == "Red"]
     imp = " aur ".join(high) if lang == "Hinglish" else " and ".join(high)
@@ -311,4 +338,8 @@ def message(points: list, client: str, lang: str = "Hinglish", top: str = "1") -
             lines.append(f"Most important: {imp} (columns / structure).")
         lines += ["", *[f"{p['no']}) {p['title']}" for p in pts], "",
                   "The final solution will follow after the ground-floor plan, footing details and a site visit 🙏"]
+    sign = sign or {}
+    tail = [x for x in (sign.get("engineer", ""), f"Ref: {sign['ref']}" if sign.get("ref") else "") if x]
+    if tail:
+        lines += ["", "– " + tail[0]] + tail[1:]
     return "\n".join(lines)
