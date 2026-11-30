@@ -469,3 +469,28 @@ def test_billing_words_grouping_pdf():
         b = BL.pdf(d)
         assert b[:4] == b"%PDF" and len(b) > 2000
         assert "Ref: DM/" in BL.whatsapp(d)
+
+
+# ---------------------------------------------------------------- layout options
+def test_layout_options_respect_hard_rules():
+    from core import layout as L
+    xg, yg = [0, 3.0, 6.9, 10.3], [0, 4.7, 10.2, 13.6]
+    rooms = [L.Room("Hall Open", "Open / lobby", 44, keep=True, x=5.15, y=2.35, w=10.3, h=4.7, open_sky=True),
+             L.Room("Living", "Living", 21), L.Room("Master", "Master bedroom", 16),
+             L.Room("Bed 2", "Bedroom", 10), L.Room("Kitchen", "Kitchen", 9.5),
+             L.Room("Bath 1", "Toilet / bath", 3, allowed=("S1C",)), L.Room("Bath 2", "Toilet / bath", 4),
+             L.Room("Puja", "Pooja", 2)]
+    res = L.generate(xg, yg, rooms, north=0, n_options=3, tries=500, climb_steps=60, seed=3)
+    assert len(res["options"]) >= 2
+    sigs = set()
+    for o in res["options"]:
+        rows = {r["Room"]: r for r in o["rows"]}
+        hall = rows["Hall Open"]
+        assert hall["Kept"] and abs(hall["y0"]) < 1e-9 and abs(hall["y1"] - 4.7) < 1e-9     # kept room unmoved
+        assert "S1C" in rows["Bath 1"]["Bays"]                                               # allowed bay
+        for r in rooms:
+            if not r.keep:
+                assert rows[r.name]["Size OK"], r.name                                       # NBC minimums
+        sigs.add(tuple(sorted((k, v["Bays"]) for k, v in rows.items() if k in ("Living", "Master", "Kitchen", "Bed 2"))))
+        assert L.draw(o, xg, yg, "t")[:4] == b"\x89PNG"
+    assert len(sigs) == len(res["options"])                                                 # options differ

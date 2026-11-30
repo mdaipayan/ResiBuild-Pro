@@ -20,6 +20,7 @@ pages = {
     "Design": [
         st.Page("views/home.py", title="Project setup", icon="🏠", default=True),
         st.Page("views/plancheck.py", title="Plan check (upload drawing)", icon="🔎"),
+        st.Page("views/layout.py", title="Layout options (re-plan)", icon="🧩"),
         st.Page("views/vastu.py", title="Vastu planning", icon="🪔"),
         st.Page("views/loads.py", title="Loads", icon="⚖️"),
         st.Page("views/analysis.py", title="Analysis", icon="📈"),
