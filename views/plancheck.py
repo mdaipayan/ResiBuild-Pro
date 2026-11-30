@@ -85,7 +85,8 @@ with c2:
         if f["cat"] in pick:
             st.markdown(f"**{f['no']}.** {icon[f['sev']]} *{f['cat']}* — {f['msg']}")
 
-t1, t2, t3, t4 = st.tabs(["🏗️ Grid → structural design", "🚪 Rooms & openings", "🪔 Vastu", "📄 Findings table"])
+t1, t2, t3, t4, t5 = st.tabs(["🏗️ Grid → structural design", "🚪 Rooms & openings", "🪔 Vastu", "📄 Findings table",
+                              "📨 Client sheet (editable)"])
 with t1:
     g = res["grid"]
     if g["x_spans"] and g["y_spans"]:
@@ -123,6 +124,76 @@ with t4:
     df = pd.DataFrame([{k: f[k] for k in ("no", "sev", "cat", "msg")} for f in F])
     st.dataframe(df, hide_index=True, width="stretch")
     st.download_button("⬇️ Findings (CSV)", df.to_csv(index=False), "plan_findings.csv", "text/csv")
+with t5:
+    import io as _io
+    from PIL import Image as _Image
+    from core import clientsheet as CS
+
+    st.markdown("Make a **simple marked plan + WhatsApp message** for the client. The technical findings are "
+                "grouped into a few plain points; edit anything, add your own points, then download.")
+    page_size = _Image.open(_io.BytesIO(plan.raw.png)).size
+    h1, h2, h3 = st.columns([1, 2, 2])
+    lang = h1.radio("Language", ["Hinglish", "English"], horizontal=False, key="cs_lang")
+    client = h2.text_input("Client name", "Yogesh bhau" if "YOGESH" in up.name.upper() else "Sir", key="cs_client")
+    skey = f"cs_{up.file_id}_{lang}"
+    if h3.button("🔄 Rebuild points from findings", width="stretch") or skey not in st.session_state:
+        st.session_state[skey] = CS.build_points(plan, F, lang, page_size)
+        st.session_state.pop(skey + "_msg", None)
+    hi = lang == "Hinglish"
+    t_title = st.text_input("Sheet title", f"{client} – plan me mile points" if hi else f"{client} – points found in the plan",
+                            key=f"{skey}_title")
+    g1, g2 = st.columns(2)
+    t_sub = g1.text_input("Subtitle", f"({up.name.rsplit('.', 1)[0]})", key=f"{skey}_sub")
+    t_foot = g2.text_input("Note at the bottom",
+                           "Sabse pehle: GF ka plan, footing size/gehrai aur site visit – uske baad hi final column "
+                           "layout aur Vastu layout banega." if hi else
+                           "First: ground-floor plan, footing size/depth and a site visit — then the final column "
+                           "and Vastu layout.", key=f"{skey}_foot")
+
+    st.markdown("**Points** — tick *Show* to include. Markers are positions in % of the page: `x,y; x,y` "
+                "(switch on the position grid to read them). Add a row for your own point (e.g. the swimming pool).")
+    edited = st.data_editor(
+        pd.DataFrame(st.session_state[skey]), num_rows="dynamic", hide_index=True, width="stretch",
+        key=f"{skey}_ed",
+        column_config={
+            "include": st.column_config.CheckboxColumn("Show", default=True, width="small"),
+            "no": st.column_config.NumberColumn("No.", min_value=1, step=1, width="small"),
+            "colour": st.column_config.SelectboxColumn("Colour", options=list(CS.COLOURS), default="Blue",
+                                                       width="small"),
+            "title": st.column_config.TextColumn("Title", width="medium"),
+            "text": st.column_config.TextColumn("Text", width="large"),
+            "markers": st.column_config.TextColumn("Markers (x,y %)", width="medium"),
+        })
+    pts = [r for r in edited.fillna({"include": True, "no": 0, "colour": "Blue", "title": "", "text": "",
+                                     "markers": ""}).to_dict("records")]
+    for k, r in enumerate(pts, 1):
+        r["no"] = int(r["no"]) if r["no"] else k
+
+    v1, v2, v3 = st.columns(3)
+    grid = v1.toggle("Show position grid (preview only)", False, key=f"{skey}_grid")
+    hide_tb = v2.slider("Cut off bottom of page (title block), %", 0, 40, 0, key=f"{skey}_tb")
+    auto = v3.toggle("Auto crop to drawing", True, key=f"{skey}_auto")
+    crop = None
+    if not auto:
+        cc1, cc2 = st.columns(2)
+        lr = cc1.slider("Keep left–right (%)", 0, 100, (0, 100), key=f"{skey}_lr")
+        tb = cc2.slider("Keep top–bottom (%)", 0, 100, (0, 100), key=f"{skey}_tbk")
+        crop = (lr[0], tb[0], lr[1], tb[1])
+    header = {"title": t_title, "subtitle": t_sub, "footer": t_foot}
+    preview = CS.render(plan.raw.png, pts, header, crop, grid, hide_tb)
+    st.image(preview, width="stretch")
+    final = preview if not grid else CS.render(plan.raw.png, pts, header, crop, False, hide_tb)
+    st.download_button("⬇️ Download client sheet (PNG)", final,
+                       f"{up.name.rsplit('.', 1)[0]}_client_points.png", "image/png", type="primary")
+
+    st.markdown("**WhatsApp message**")
+    mkey = skey + "_msg"
+    if st.button("🔄 Rebuild message from the points") or mkey not in st.session_state:
+        st.session_state[mkey] = CS.message(pts, client, lang)
+    msg = st.text_area("Edit the message", key=mkey, height=260)
+    st.code(msg, language=None)
+    st.caption("Copy with the icon at the top-right of the box above, or download it.")
+    st.download_button("⬇️ Message (.txt)", msg, "message.txt", "text/plain")
 st.info("Automatic reading is heuristic — every finding is a prompt for an engineer to look at the drawing, not a "
         "certificate. Clause values (NBC room sizes, 1/10 window rule, ventilator 0.37 m²) should be checked against "
         "your local bye-laws.")

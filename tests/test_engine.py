@@ -421,3 +421,31 @@ def test_heavy_load_support_slab_thicker_than_normal():
     it2 = dict(it, x0=b.Lx - 1.0, Lx=2.8, name="Out")
     a2 = H.assess(replace(b, heavy_loads=[it2]), run_all(replace(b, heavy_loads=[it2])), run_all(b))
     assert any("outside the column grid" in w for w in a2["warnings"])
+
+
+# ---------------------------------------------------------------- client sheet
+def test_client_sheet_groups_and_renders():
+    import io
+    from PIL import Image
+    from core import clientsheet as CS
+
+    class P:          # minimal plan stub: metres → pixels
+        def to_px(self, x, y):
+            return 100 + 50 * x, 900 - 50 * y
+    F = [{"no": 1, "sev": "high", "cat": "Structure", "msg": "Column at (2.78, 0.00) m is 220 mm off the column line", "x": 2.78, "y": 0},
+         {"no": 2, "sev": "high", "cat": "Structure", "msg": "Column at (7.69, 0.00) m is 759 mm off the column line", "x": 7.69, "y": 0},
+         {"no": 3, "sev": "high", "cat": "Ventilation", "msg": "KITCHEN (3.15×3.09 m), 9.7 m², has no window — NBC", "x": 8, "y": 8},
+         {"no": 4, "sev": "medium", "cat": "Structure", "msg": "Beam span 5.50 m on column line x = 0.00 m", "x": 0, "y": 7},
+         {"no": 5, "sev": "low", "cat": "Drawing", "msg": "Spelling: 'OPENINIG' → 'opening'?", "x": 15, "y": 15},
+         {"no": 6, "sev": "info", "cat": "Structure", "msg": "Lower-floor plan matched", "x": None, "y": None}]
+    pts = CS.build_points(P(), F, "Hinglish", (1000, 1000))
+    assert [p["title"] for p in pts][:3] == ["Column line match nahi", "Yahan column nahi", "Window nahi"]
+    assert len(CS.parse_markers(pts[0]["markers"])) == 2
+    assert "5.5 m" in pts[1]["text"] and "Kitchen" in pts[2]["text"]
+    img = Image.new("RGB", (1000, 1000), "white")
+    buf = io.BytesIO(); img.save(buf, "PNG")
+    pts.append({"include": True, "no": 9, "colour": "Blue", "title": "Swimming pool", "text": "custom", "markers": "50,50"})
+    png = CS.render(buf.getvalue(), pts, {"title": "T", "subtitle": "s", "footer": "f"})
+    assert Image.open(io.BytesIO(png)).width > 1000
+    msg = CS.message(pts, "Bhau", "Hinglish")
+    assert "Sabse zaroori 1 aur 2" in msg and "9) Swimming pool" in msg
