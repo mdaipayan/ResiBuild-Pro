@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from core.plancheck import load, markup, run_checks
+from ui.state import forget_upload, keep, kv, remembered_upload
 
 st.title("🔎 Plan check — upload a drawing")
 st.markdown(
@@ -16,14 +17,32 @@ st.caption("Works best when columns are drawn as crossed squares, rooms are labe
            "read — they need the AI review (planned).")
 
 c1, c2 = st.columns(2)
-up = c1.file_uploader("Floor plan to check (PDF / DXF)", type=["pdf", "dxf"])
-low = c2.file_uploader("Floor below, optional (PDF / DXF) — for floating columns", type=["pdf", "dxf"])
+up = remembered_upload("plan_main", c1.file_uploader("Floor plan to check (PDF / DXF)", type=["pdf", "dxf"]))
+low = remembered_upload("plan_low", c2.file_uploader("Floor below, optional (PDF / DXF) — for floating columns",
+                                                     type=["pdf", "dxf"]))
+if up is not None and not hasattr(up, "size"):
+    k1, k2 = c1.columns([3, 1])
+    k1.caption(f"📎 Using the plan uploaded earlier: **{up.name}**")
+    if k2.button("✖ Clear", key="pc_clear_main"):
+        forget_upload("plan_main")
+        st.rerun()
+if low is not None and not hasattr(low, "size"):
+    k1, k2 = c2.columns([3, 1])
+    k1.caption(f"📎 Using the lower-floor plan uploaded earlier: **{low.name}**")
+    if k2.button("✖ Clear", key="pc_clear_low"):
+        forget_upload("plan_low")
+        st.rerun()
 with st.expander("Options"):
     o1, o2, o3 = st.columns(3)
-    north = o1.slider("True north (° clockwise from 'up' on the sheet)", 0, 359, 0)
-    sc_txt = o2.text_input("Scale override (leave empty = automatic)", "",
-                           help="e.g. 1:100, or drawing units per metre. Automatic uses the dimension lines.")
-    dxf_units = o3.selectbox("DXF drawing units", ["millimetres", "metres", "centimetres", "feet", "inches"])
+    north = keep("pc_north", o1.slider("True north (° clockwise from 'up' on the sheet)", 0, 359,
+                                       kv("pc_north", 0), key="pc_north"))
+    sc_txt = keep("pc_scale", o2.text_input("Scale override (leave empty = automatic)", kv("pc_scale", ""),
+                                            key="pc_scale",
+                                            help="e.g. 1:100, or drawing units per metre. Automatic uses the "
+                                                 "dimension lines."))
+    _units = ["millimetres", "metres", "centimetres", "feet", "inches"]
+    dxf_units = keep("pc_units", o3.selectbox("DXF drawing units", _units,
+                                              index=_units.index(kv("pc_units", "millimetres")), key="pc_units"))
 
 
 def parse_override(s):
@@ -133,38 +152,48 @@ with t5:
                 "grouped into a few plain points; edit anything, add your own points, then download.")
     page_size = _Image.open(_io.BytesIO(plan.raw.png)).size
     h1, h2, h3 = st.columns([1, 2, 2])
-    lang = h1.radio("Language", ["Hinglish", "English"], horizontal=False, key="cs_lang")
-    client = h2.text_input("Client name", "Yogesh bhau" if "YOGESH" in up.name.upper() else "Sir", key="cs_client")
+    _langs = ["Hinglish", "English"]
+    lang = keep("cs_lang", h1.radio("Language", _langs, index=_langs.index(kv("cs_lang", "Hinglish")),
+                                    horizontal=False, key="cs_lang"))
+    client = keep("cs_client", h2.text_input("Client name", kv("cs_client", "Yogesh bhau" if "YOGESH" in
+                                                              up.name.upper() else "Sir"), key="cs_client"))
     skey = f"cs_{up.file_id}_{lang}"
     if h3.button("🔄 Rebuild points from findings", width="stretch") or skey not in st.session_state:
         st.session_state[skey] = CS.build_points(plan, F, lang, page_size)
         for k_ in (skey + "_msg", f"{skey}_cur", f"{skey}_ed"):
             st.session_state.pop(k_, None)
     hi = lang == "Hinglish"
-    t_title = st.text_input("Sheet title", f"{client} – plan me mile points" if hi else f"{client} – points found in the plan",
-                            key=f"{skey}_title")
+    _k = f"{skey}_title"
+    t_title = keep(_k, st.text_input("Sheet title", kv(_k, f"{client} – plan me mile points" if hi else
+                                                       f"{client} – points found in the plan"), key=_k))
     g1, g2 = st.columns(2)
-    t_sub = g1.text_input("Subtitle", f"({up.name.rsplit('.', 1)[0]})", key=f"{skey}_sub")
-    t_foot = g2.text_input("Note at the bottom",
-                           "Sabse pehle: GF ka plan, footing size/gehrai aur site visit – uske baad hi final column "
-                           "layout aur Vastu layout banega." if hi else
-                           "First: ground-floor plan, footing size/depth and a site visit — then the final column "
-                           "and Vastu layout.", key=f"{skey}_foot")
+    _k = f"{skey}_sub"
+    t_sub = keep(_k, g1.text_input("Subtitle", kv(_k, f"({up.name.rsplit('.', 1)[0]})"), key=_k))
+    _k = f"{skey}_foot"
+    t_foot = keep(_k, g2.text_input("Note at the bottom", kv(_k,
+                                    "Sabse pehle: GF ka plan, footing size/gehrai aur site visit – uske baad hi final "
+                                    "column layout aur Vastu layout banega." if hi else
+                                    "First: ground-floor plan, footing size/depth and a site visit — then the final "
+                                    "column and Vastu layout."), key=_k))
 
     import datetime as _dt
     with st.expander("✍️ Name tag, date and reference", expanded=True):
         n1, n2 = st.columns(2)
         from core.engineer import name_tag, profile as _prof
         _p = _prof()
-        st.session_state.setdefault("cs_eng", name_tag(_p))
-        st.session_state.setdefault("cs_contact", " | ".join(x for x in (_p["phone"], _p["email"]) if x))
-        eng = n1.text_input("Your name / title", key="cs_eng")
-        contact = n2.text_input("Contact (optional)", key="cs_contact")
+        eng = keep("cs_eng", n1.text_input("Your name / title", kv("cs_eng", name_tag(_p)), key="cs_eng"))
+        contact = keep("cs_contact", n2.text_input(
+            "Contact (optional)", kv("cs_contact", " | ".join(x for x in (_p["phone"], _p["email"]) if x)),
+            key="cs_contact"))
         n3, n4, n5 = st.columns([1, 1, 2])
-        ref = n3.text_input("Reference no.", f"DM/{_dt.date.today().year}/001-R0", key=f"{skey}_ref",
-                            help="Keep the same number on the invoice; change R0 → R1 for each revised sheet.")
-        dt = n4.date_input("Date", _dt.date.today(), key=f"{skey}_date", format="DD/MM/YYYY")
-        stamp = n5.text_input("Stamp line", "Preliminary review – not for construction", key=f"{skey}_stamp")
+        _k = f"{skey}_ref"
+        ref = keep(_k, n3.text_input("Reference no.", kv(_k, f"DM/{_dt.date.today().year}/001-R0"), key=_k,
+                                     help="Keep the same number on the invoice; change R0 → R1 for each revised "
+                                          "sheet."))
+        _k = f"{skey}_date"
+        dt = keep(_k, n4.date_input("Date", kv(_k, _dt.date.today()), key=_k, format="DD/MM/YYYY"))
+        _k = f"{skey}_stamp"
+        stamp = keep(_k, n5.text_input("Stamp line", kv(_k, "Preliminary review – not for construction"), key=_k))
     qa1, qa2 = st.columns([3, 1])
     extra = qa1.selectbox("➕ Quick add a point the reader cannot see (pool, tank, …)", list(CS.EXTRA),
                           key=f"{skey}_extra")
@@ -172,6 +201,7 @@ with t5:
         base = st.session_state.get(f"{skey}_cur", st.session_state[skey])
         nxt = max([int(p.get("no") or 0) for p in base] + [0]) + 1
         st.session_state[skey] = base + [CS.extra_point(extra, lang, nxt)]
+        st.session_state[f"{skey}_cur"] = st.session_state[skey]
         st.session_state.pop(f"{skey}_ed", None)
         st.session_state.pop(skey + "_msg", None)
         st.rerun()
@@ -179,6 +209,8 @@ with t5:
                "its real position, e.g. `32,22`.")
     st.markdown("**Points** — tick *Show* to include. Markers are positions in % of the page: `x,y; x,y` "
                 "(switch on the position grid to read them). Add a row for your own point (e.g. the swimming pool).")
+    if f"{skey}_ed" not in st.session_state and f"{skey}_cur" in st.session_state:
+        st.session_state[skey] = st.session_state[f"{skey}_cur"]      # back from another page: keep table edits
     edited = st.data_editor(
         pd.DataFrame(st.session_state[skey]), num_rows="dynamic", hide_index=True, width="stretch",
         key=f"{skey}_ed",
@@ -197,8 +229,9 @@ with t5:
     for k, r in enumerate(pts, 1):
         r["no"] = int(r["no"]) if r["no"] else k
     st.session_state[f"{skey}_cur"] = pts          # keeps table edits when a quick-add point is added
-    renum = st.toggle("Auto-number shown points 1, 2, 3 … in No. order (hidden points leave no gap)", True,
-                      key=f"{skey}_renum")
+    _k = f"{skey}_renum"
+    renum = keep(_k, st.toggle("Auto-number shown points 1, 2, 3 … in No. order (hidden points leave no gap)",
+                               kv(_k, True), key=_k))
     pts = CS.ordered(pts, renum)                   # legend, markers and message all follow this order
 
     with st.expander("📍 Place a marker by clicking on the plan", expanded=False):
@@ -255,19 +288,25 @@ with t5:
                                               else f"{x:.1f},{y:.1f}")
                             break
                     st.session_state[skey] = base
+                    st.session_state[f"{skey}_cur"] = base
                     st.session_state.pop(f"{skey}_ed", None)
                     st.rerun()
             st.caption("Choose the point, then click on the plan. 'Move' puts the marker there; 'Add another' keeps "
                        "the old ones (e.g. two columns with the same problem).")
     v1, v2, v3 = st.columns(3)
-    grid = v1.toggle("Show position grid (preview only)", False, key=f"{skey}_grid")
-    hide_tb = v2.slider("Cut off bottom of page (title block), %", 0, 40, 0, key=f"{skey}_tb")
-    auto = v3.toggle("Auto crop to drawing", True, key=f"{skey}_auto")
+    _k = f"{skey}_grid"
+    grid = keep(_k, v1.toggle("Show position grid (preview only)", kv(_k, False), key=_k))
+    _k = f"{skey}_tb"
+    hide_tb = keep(_k, v2.slider("Cut off bottom of page (title block), %", 0, 40, kv(_k, 0), key=_k))
+    _k = f"{skey}_auto"
+    auto = keep(_k, v3.toggle("Auto crop to drawing", kv(_k, True), key=_k))
     crop = None
     if not auto:
         cc1, cc2 = st.columns(2)
-        lr = cc1.slider("Keep left–right (%)", 0, 100, (0, 100), key=f"{skey}_lr")
-        tb = cc2.slider("Keep top–bottom (%)", 0, 100, (0, 100), key=f"{skey}_tbk")
+        _k = f"{skey}_lr"
+        lr = keep(_k, cc1.slider("Keep left–right (%)", 0, 100, kv(_k, (0, 100)), key=_k))
+        _k = f"{skey}_tbk"
+        tb = keep(_k, cc2.slider("Keep top–bottom (%)", 0, 100, kv(_k, (0, 100)), key=_k))
         crop = (lr[0], tb[0], lr[1], tb[1])
     header = {"title": t_title, "subtitle": t_sub, "footer": t_foot, "engineer": eng, "contact": contact,
               "ref": ref, "date": dt.strftime("%d/%m/%Y"), "stamp": stamp}
@@ -283,13 +322,15 @@ with t5:
     st.markdown("**WhatsApp message**")
     mkey = skey + "_msg"
     auto_msg = CS.message(pts, client, lang, sign={"engineer": eng.split(",")[0], "ref": ref})
+    if mkey not in st.session_state and mkey in st.session_state.get("_keep", {}):
+        st.session_state[mkey] = st.session_state["_keep"][mkey]       # restore after a page change
     last = st.session_state.get(mkey + "_auto")
     untouched = mkey not in st.session_state or st.session_state[mkey] == last
     if st.button("🔄 Rebuild message from the points") or untouched:
         st.session_state[mkey] = auto_msg
     st.session_state[mkey + "_auto"] = auto_msg
     st.caption("The message follows the points automatically until you type in it; then use Rebuild to reset it.")
-    msg = st.text_area("Edit the message", key=mkey, height=260)
+    msg = keep(mkey, st.text_area("Edit the message", key=mkey, height=260))
     st.code(msg, language=None)
     st.caption("Copy with the icon at the top-right of the box above, or download it.")
     st.download_button("⬇️ Message (.txt)", msg, "message.txt", "text/plain")

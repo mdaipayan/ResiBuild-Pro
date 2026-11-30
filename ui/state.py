@@ -37,6 +37,41 @@ def _run(building_json: str):
     return run_all(Building.from_json(building_json))
 
 
+# ---------------------------------------------------------------- values that survive page changes
+# Streamlit removes a widget's state when the user opens another page. kv() gives the widget its last value
+# (from a shadow store) and keep() saves it after each run, so inputs are still there on return.
+def kv(key, default):
+    shadow = st.session_state.setdefault("_keep", {})
+    return st.session_state[key] if key in st.session_state else shadow.get(key, default)
+
+
+def keep(key, value):
+    st.session_state.setdefault("_keep", {})[key] = value
+    return value
+
+
+class SavedFile:
+    """Stand-in for an UploadedFile kept in session state."""
+    def __init__(self, d):
+        self.name, self.file_id, self._data = d["name"], d["id"], d["data"]
+
+    def getvalue(self):
+        return self._data
+
+
+def remembered_upload(slot: str, up):
+    """Return the new upload, or the one saved earlier in this session (None if neither)."""
+    store = st.session_state.setdefault("_uploads", {})
+    if up is not None:
+        store[slot] = {"name": up.name, "id": up.file_id, "data": up.getvalue()}
+        return up
+    return SavedFile(store[slot]) if slot in store else None
+
+
+def forget_upload(slot: str):
+    st.session_state.setdefault("_uploads", {}).pop(slot, None)
+
+
 def results():
     return _run(st.session_state.building.to_json())
 
