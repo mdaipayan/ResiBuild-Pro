@@ -225,6 +225,24 @@ def build_points(plan, findings: list, lang: str = "Hinglish", page_size=None) -
     return pts
 
 
+def ordered(points: list, renumber: bool = False) -> list:
+    """Shown points sorted by their No.; with renumber=True they become 1, 2, 3 … without gaps."""
+    def num(p):
+        try:
+            return float(p.get("no") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    shown = [dict(p) for p in points if p.get("include", True) and str(p.get("title", "")).strip()]
+    shown.sort(key=num)
+    if renumber:
+        for k, p in enumerate(shown, 1):
+            p["no"] = k
+    else:
+        for p in shown:
+            p["no"] = int(num(p)) if num(p) == int(num(p)) else num(p)
+    return shown
+
+
 def parse_markers(s) -> list:
     out = []
     for part in str(s or "").split(";"):
@@ -261,7 +279,7 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
         page = page.crop((0, 0, W, int(H * (1 - hide_title_block_pct / 100))))
     d = ImageDraw.Draw(page)
     s = max(W, H) / 1800                     # scale for marker size
-    pts = [p for p in points if p.get("include", True) and str(p.get("title", "")).strip()]
+    pts = ordered(points)
     if show_grid:
         for k in range(0, 101, 5):
             c = "#90CAF9" if k % 10 else "#1E88E5"
@@ -363,7 +381,7 @@ def to_pdf(png: bytes, dpi: int = 200) -> bytes:
 
 
 def message(points: list, client: str, lang: str = "Hinglish", top: str = "1", sign: dict | None = None) -> str:
-    pts = [p for p in points if p.get("include", True) and str(p.get("title", "")).strip()]
+    pts = ordered(points)
     high = [str(p["no"]) for p in pts if p.get("colour") == "Red"]
     imp = " aur ".join(high) if lang == "Hinglish" else " and ".join(high)
     if lang == "Hinglish":

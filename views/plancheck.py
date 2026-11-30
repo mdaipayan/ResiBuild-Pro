@@ -181,7 +181,8 @@ with t5:
         key=f"{skey}_ed",
         column_config={
             "include": st.column_config.CheckboxColumn("Show", default=True, width="small"),
-            "no": st.column_config.NumberColumn("No.", min_value=1, step=1, width="small"),
+            "no": st.column_config.NumberColumn("No.", min_value=0.5, step=0.5, width="small",
+                                             help="Order of the point. Type 6.5 to put it between 6 and 7."),
             "colour": st.column_config.SelectboxColumn("Colour", options=list(CS.COLOURS), default="Blue",
                                                        width="small"),
             "title": st.column_config.TextColumn("Title", width="medium"),
@@ -193,6 +194,9 @@ with t5:
     for k, r in enumerate(pts, 1):
         r["no"] = int(r["no"]) if r["no"] else k
     st.session_state[f"{skey}_cur"] = pts          # keeps table edits when a quick-add point is added
+    renum = st.toggle("Auto-number shown points 1, 2, 3 … in No. order (hidden points leave no gap)", True,
+                      key=f"{skey}_renum")
+    pts = CS.ordered(pts, renum)                   # legend, markers and message all follow this order
 
     v1, v2, v3 = st.columns(3)
     grid = v1.toggle("Show position grid (preview only)", False, key=f"{skey}_grid")
@@ -217,8 +221,13 @@ with t5:
 
     st.markdown("**WhatsApp message**")
     mkey = skey + "_msg"
-    if st.button("🔄 Rebuild message from the points") or mkey not in st.session_state:
-        st.session_state[mkey] = CS.message(pts, client, lang, sign={"engineer": eng.split(",")[0], "ref": ref})
+    auto_msg = CS.message(pts, client, lang, sign={"engineer": eng.split(",")[0], "ref": ref})
+    last = st.session_state.get(mkey + "_auto")
+    untouched = mkey not in st.session_state or st.session_state[mkey] == last
+    if st.button("🔄 Rebuild message from the points") or untouched:
+        st.session_state[mkey] = auto_msg
+    st.session_state[mkey + "_auto"] = auto_msg
+    st.caption("The message follows the points automatically until you type in it; then use Rebuild to reset it.")
     msg = st.text_area("Edit the message", key=mkey, height=260)
     st.code(msg, language=None)
     st.caption("Copy with the icon at the top-right of the box above, or download it.")
