@@ -613,10 +613,8 @@ def markup(plan: Plan, findings: list) -> bytes:
     from PIL import Image, ImageDraw, ImageFont
     im = Image.open(io.BytesIO(plan.raw.png)).convert("RGB")
     d = ImageDraw.Draw(im)
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 22)
-    except Exception:
-        font = ImageFont.load_default()
+    from .fonts import font as _font
+    font = _font(22, True)
     col = {"Structure": "#D50000", "Ventilation": "#FF6D00", "Room size": "#FF6D00", "Drawing": "#0277BD",
            "Vastu": "#6A1B9A"}
     placed = []

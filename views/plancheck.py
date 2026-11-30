@@ -195,8 +195,11 @@ with t5:
     preview = CS.render(plan.raw.png, pts, header, crop, grid, hide_tb)
     st.image(preview, width="stretch")
     final = preview if not grid else CS.render(plan.raw.png, pts, header, crop, False, hide_tb)
-    st.download_button("⬇️ Download client sheet (PNG)", final,
-                       f"{up.name.rsplit('.', 1)[0]}_client_points.png", "image/png", type="primary")
+    dl1, dl2 = st.columns(2)
+    dl1.download_button("⬇️ Download client sheet (PNG – for WhatsApp)", final,
+                        f"{up.name.rsplit('.', 1)[0]}_client_points.png", "image/png", type="primary", width="stretch")
+    dl2.download_button("⬇️ Download client sheet (PDF – for print / record)", CS.to_pdf(final),
+                        f"{up.name.rsplit('.', 1)[0]}_client_points.pdf", "application/pdf", width="stretch")
 
     st.markdown("**WhatsApp message**")
     mkey = skey + "_msg"

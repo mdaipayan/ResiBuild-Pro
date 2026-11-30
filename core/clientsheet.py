@@ -218,11 +218,7 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
     """
     from PIL import Image, ImageDraw, ImageFont
 
-    def font(sz, bold=False):
-        try:
-            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans%s.ttf" % ("-Bold" if bold else ""), sz)
-        except Exception:
-            return ImageFont.load_default()
+    from .fonts import font
 
     page = Image.open(io.BytesIO(page_png)).convert("RGB")
     W, H = page.size
@@ -319,6 +315,15 @@ def render(page_png: bytes, points: list, header: dict, crop_pct=None, show_grid
         out = full
     buf = io.BytesIO()
     out.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def to_pdf(png: bytes, dpi: int = 200) -> bytes:
+    """Wrap the sheet in a one-page PDF (landscape-friendly, prints well, opens on any phone)."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    buf = io.BytesIO()
+    im.save(buf, "PDF", resolution=dpi)
     return buf.getvalue()
 
 
