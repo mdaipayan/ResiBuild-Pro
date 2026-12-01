@@ -693,3 +693,57 @@ def test_wall_load_is875_part1_2026():
     b = Building()
     # 230 mm brick (19.25 kN/m³) + 2 × 12 mm plaster (20.4 kN/m³), 3 m high
     assert math.isclose(wall_load(b, 3.0), 3.0 * (0.23 * 19.25 + 2 * 0.012 * 20.4))
+
+
+# ---------------- torsion (IS 456 Cl. 41) and cantilever slabs ----------------
+def test_cantilever_slab_and_edge_beam_torsion():
+    from dataclasses import replace
+    from core.analysis import cantilever_line_loads
+    from core.design import design_cantilever
+    c = {"name": "Balcony", "level": 1, "edge": "bottom", "from": 1, "to": 3, "a": 1.2, "t": 150, "ll": 3.0,
+         "edge_load": 2.0}
+    b = replace(Building(), cantilevers=[c], beam_groups={"edge": (300, 600)})
+    g = 0.15 * 25 + b.floor_finish
+    cl = cantilever_line_loads(b, c, 300)
+    assert math.isclose(cl["td"], g * 1.2 * (0.6 + 0.15) + 2.0 * (1.2 + 0.15))       # torque about beam axis
+    assert math.isclose(cl["wl"], 3.0 * 1.2)
+    cd = design_cantilever(b, c, 300)
+    assert math.isclose(cd["Mu"], 1.5 * ((g + 3.0) * 1.2 ** 2 / 2 + 2.0 * 1.2)) and cd["status"] == "OK"
+    res = run_all(b)
+    assert res["n_revise"] == 0
+    bm = next(x for x in res["beams"] if x["line"].name.startswith("Beam A (X-dir) – Floor 1"))
+    for sp, L in zip(bm["spans"], bm["line"].spans):
+        t = sp["shear"]["torsion"]
+        assert math.isclose(t["Tu"], 1.5 * (cl["td"] + cl["tl"]) * L / 2)               # T = t·L/2 at the support
+        d = sp["d"]
+        assert math.isclose(t["Ve"], sp["shear"]["Vu"] + 1.6 * t["Tu"] / 0.3)         # Cl. 41.3.1
+        assert math.isclose(t["Mt"], t["Tu"] * (1 + 600 / 300) / 1.7)                   # Cl. 41.4.2
+        Me1 = max(sp["frame_env"]["hog_i"], 0) + t["Mt"]
+        assert sp["top_left"]["area"] >= code.ast_required(Me1, 300, d, b.fck, b.fy) - 1
+        x1, y1 = 300 - 2 * 25 - 8, 600 - 2 * 25 - 8
+        assert sp["shear"]["spacing"] <= min(x1, (x1 + y1) / 4, 300)                    # Cl. 26.5.1.7
+        assert sp.get("side_bars")                                                      # D > 450 mm
+    # the interior parallel beam has no torsion
+    bm_b = next(x for x in res["beams"] if x["line"].name.startswith("Beam B (X-dir) – Floor 1"))
+    assert not any(sp["shear"].get("torsion") for sp in bm_b["spans"])
+    # a 230 × 450 edge beam is too small → REVISE with a suggested size
+    r2 = run_all(replace(b, beam_groups={}))
+    bad = [sp for bm in r2["beams"] for sp in bm["spans"] if sp["shear"].get("torsion", {}).get("suggest")]
+    assert bad and r2["n_revise"] > 0
+
+
+def test_torsion_detailing_rows():
+    from dataclasses import replace
+    from core import detailing as dt
+    c = {"name": "Balcony", "level": 1, "edge": "bottom", "from": 1, "to": 3, "a": 1.2, "t": 150, "ll": 3.0,
+         "edge_load": 2.0}
+    b = replace(Building(), cantilevers=[c], beam_groups={"edge": (300, 600)})
+    res = run_all(b)
+    det = dt.building_bbs(b, res, False)
+    d = next(x for x in det["beams"] if x["name"].startswith("Beam A (X-dir) – Floor 1"))
+    assert any(x.position.startswith("Side-face") for x in d["bars"])
+    k = det["cantilevers"]
+    main = next(x for x in k if x.position.startswith("Main"))
+    Ld = code.dev_length(main.phi, b.fy, b.fck)
+    assert main.dims["A"] >= 1200 - b.clear_cover_slab + 300 + Ld - 1          # tip → over beam → Ld into slab
+    assert dt.steel_by_member(det)["Slabs"] > sum(x.kg for s in det["slabs"] for x in s["bars"])

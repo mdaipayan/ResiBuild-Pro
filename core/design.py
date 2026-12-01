@@ -15,6 +15,165 @@ from . import is456 as code
 from .loads import GAMMA_F, slab_loads
 from .model import Building
 
+def design_cantilever(b, c: dict, bw: float = 230.0) -> dict:
+    """Cantilever slab (balcony / chajja) fixed to an edge beam — IS 456 Cl. 22, 23.2.1, 26; SP 34 Fig. 9.7.
+
+    Main bars at the top over the full run, bent down at the tip and taken back over the edge beam
+    at least Ld beyond its inner face into the floor slab.
+    """
+    a = float(c.get("a", 1.0))
+    t = float(c.get("t", 125))
+    P = float(c.get("edge_load", 0.0))
+    q = float(c.get("ll", 3.0))
+    cover = b.clear_cover_slab
+    g = t / 1000 * b.unit_wt_concrete + b.floor_finish
+    Mu = 1.5 * ((g + q) * a ** 2 / 2 + P * a)
+    Vu = 1.5 * ((g + q) * a + P)
+    steps = [f"### Cantilever slab {c.get('name', '')}: projection a = {a:.2f} m, root thickness {t:.0f} mm",
+             f"Loads: slab + finish g = {g:.2f} kN/m², live q = {q:.1f} kN/m² (IS 875-2 balconies 3.0), "
+             f"tip load P = {P:.2f} kN/m (railing / parapet)",
+             f"Mu = 1.5[(g+q)a²/2 + P·a] = **{Mu:.2f} kN·m/m**, Vu = **{Vu:.1f} kN/m**"]
+    status = "OK"
+    best = None
+    for phi in (8, 10, 12):
+        d = t - cover - phi / 2
+        Ast = max(code.ast_required(Mu, 1000, d, b.fck, b.fy), 0.0012 * 1000 * t)
+        s_ = min(math.floor(1000 * code.bar_area(phi) / Ast / 10) * 10, 3 * d, 300)
+        if s_ >= 100:
+            best = (phi, d, Ast, int(s_))
+            break
+    if best is None:
+        status = "REVISE"
+        best = (12, t - cover - 6, Ast, 100)
+        steps.append("❌ Needs more than 12φ @ 100 — increase the thickness.")
+    phi, d, Ast, sp = best
+    steps.append(f"d = {t:.0f} − {cover:.0f} − {phi}/2 = {d:.0f} mm → Ast = {Ast:.0f} mm²/m → "
+                 f"**{phi}φ @ {sp} c/c at the top** (≤ 3d, 300 mm)")
+    # deflection: basic span/depth 7 for cantilevers, modified for tension steel (Cl. 23.2.1)
+    Ap = 1000 * code.bar_area(phi) / sp
+    fs = 0.58 * b.fy * Ast / Ap
+    mf = code.mod_factor_tension(fs, 100 * Ap / (1000 * d))
+    ok = a * 1000 / d <= 7 * mf
+    steps.append(f"Deflection: a/d = {a*1000/d:.1f} ≤ 7 × {mf:.2f} = {7*mf:.1f} " + ("✅" if ok else "❌ increase thickness"))
+    if not ok:
+        status = "REVISE"
+    if a > 1.5:
+        steps.append("Projection > 1.5 m: check vibration and consider cantilever beams from the columns.")
+    tc = code.tau_c(100 * Ap / (1000 * d), b.fck) * code.slab_shear_k(t)
+    tv = Vu * 1e3 / (1000 * d)
+    steps.append(f"Shear: τv = {tv:.3f} ≤ k·τc = {tc:.3f} " + ("✅" if tv <= tc else "❌"))
+    if tv > tc:
+        status = "REVISE"
+    dist_A = 0.0012 * 1000 * t
+    s_d = min(math.floor(1000 * code.bar_area(8) / dist_A / 10) * 10, 5 * d, 450)
+    Ld = code.dev_length(phi, b.fy, b.fck)
+    steps.append(f"Distribution steel 0.12% → **8φ @ {s_d:.0f} c/c**; main bars go back over the edge beam "
+                 f"**≥ Ld = {Ld:.0f} mm** beyond its inner face, bent down at the tip (SP 34 Fig. 9.7)")
+    return {"name": c.get("name", ""), "Mu": Mu, "Vu": Vu, "phi": phi, "spacing": sp, "Ast": Ast, "d": d,
+            "dist_phi": 8, "dist_spacing": s_d, "Ld": Ld, "status": status, "steps": steps}
+
+
+def torsion_design(b, out: dict, sv: dict, bw: float, D: float, d: float, tc: float, steps: list) -> str:
+    """IS 456 Cl. 41: equivalent shear Ve, equivalent moments Me1/Me2, closed links, side bars.
+
+    The design torque Tu acts at the supports (it falls to zero at mid-span for a uniform torque),
+    so the support top bars, the bottom bars (for Me2) and the links are revised. Updates `out`.
+    """
+    fck, fy = b.fck, b.fy
+    cover = b.clear_cover_beam
+    Tu, Vu = sv["Tu"], sv["Vu"]
+    status = "OK"
+    steps.append(f"**Torsion (IS 456 Cl. 41)** — equilibrium torque from the cantilever slab: "
+                 f"**Tu = {Tu:.1f} kN·m** at each support (uniform torque, beam held at both columns)")
+    # 41.3 equivalent shear
+    Ve = Vu + 1.6 * Tu * 1e3 / bw
+    tve = Ve * 1e3 / (bw * d)
+    tcmax = code.tau_c_max(fck)
+    steps.append(f"Ve = Vu + 1.6·Tu/b = {Vu:.1f} + 1.6 × {Tu:.1f}/{bw/1000:.3f} = **{Ve:.1f} kN**; "
+                 f"τve = {tve:.3f} N/mm² (τc = {tc:.3f}, τc,max = {tcmax:.1f})")
+    out["shear"]["torsion"] = {"Tu": Tu, "Ve": Ve, "tau_ve": tve, "Mt": Tu * (1 + D / bw) / 1.7}
+    if tve > tcmax:
+        sug = None
+        for bw2 in (230, 300, 350, 400):
+            for D2 in range(450, 801, 50):
+                d2 = D2 - cover - 8 - 8
+                if (Vu + 1.6 * Tu * 1e3 / bw2) * 1e3 / (bw2 * d2) <= 0.9 * tcmax:
+                    sug = (bw2, D2)
+                    break
+            if sug:
+                break
+        out["shear"]["torsion"]["suggest"] = sug
+        steps.append("❌ τve > τc,max (Cl. 41.3.2) — the section is too small for this torque. "
+                     + (f"An edge beam of about **{sug[0]} × {sug[1]} mm** would work, " if sug else "")
+                     + "or carry the balcony on cantilever beams projecting from the columns "
+                       "(then this beam has no torsion).")
+        return "REVISE"
+    # 41.4.2 equivalent moments
+    Mt = Tu * (1 + D / bw) / 1.7
+    steps.append(f"Mt = Tu(1 + D/b)/1.7 = {Tu:.1f}(1 + {D:.0f}/{bw:.0f})/1.7 = **{Mt:.1f} kN·m** (Cl. 41.4.2)")
+    Ast_min = 0.85 * bw * d / fy
+
+    def regroup(key, Me, label):
+        nonlocal status
+        g = out[key]
+        Ast = max(code.ast_required(Me, bw, d, fck, fy) if Me * 1e6 < code.R_lim(fck, fy) * bw * d ** 2
+                  else float("inf"), Ast_min)
+        if Ast == float("inf"):
+            status = "REVISE"
+            steps.append(f"❌ {label}: Me = {Me:.1f} kN·m exceeds Mu,lim — increase the section.")
+            return
+        if Ast > g.get("area", 0) or g.get("area") != g.get("area"):
+            pick = choose_beam_bars(Ast, bw, cover)
+            if pick is None:
+                status = "REVISE"
+                steps.append(f"❌ {label}: {Ast:.0f} mm² does not fit in one layer — widen the beam.")
+                return
+            g.update(Ast=Ast, bars=f"{pick[0]}-{pick[1]}φ", area=pick[2])
+            steps.append(f"{label}: Me = {Me:.1f} kN·m → Ast = {Ast:.0f} mm² → **{g['bars']}**")
+        else:
+            steps.append(f"{label}: Me = {Me:.1f} kN·m → Ast = {Ast:.0f} mm² ≤ provided {g['area']:.0f} ✅")
+        g["Me"] = Me
+
+    for key, Mu_s, lab in (("top_left", sv["Mu_hog_left"], "Left support top, Me1 = Mu + Mt"),
+                           ("top_right", sv["Mu_hog_right"], "Right support top, Me1 = Mu + Mt")):
+        regroup(key, Mu_s + Mt, lab)
+    Mu_sup = min(sv["Mu_hog_left"], sv["Mu_hog_right"])
+    if Mt > Mu_sup:
+        regroup("bottom", max(Mt - Mu_sup, 0.0), "Bottom face at support, Me2 = Mt − Mu (Cl. 41.4.2.1)")
+    # 41.4.3 transverse reinforcement (two-legged closed links)
+    for leg in (8, 10, 12):
+        Asv = 2 * code.bar_area(leg)
+        b1 = bw - 2 * (cover + leg) - 16           # c/c of corner bars across the width
+        d1 = D - 2 * (cover + leg) - 16            # c/c of corner bars across the depth
+        x1 = bw - 2 * cover - leg                  # short side of the link (centre line)
+        y1 = D - 2 * cover - leg
+        # Asv = Tu·sv/(b1·d1·0.87fy) + Vu·sv/(2.5·d1·0.87fy) — with Asv for both legs
+        s1 = Asv * 0.87 * fy / (Tu * 1e6 / (b1 * d1) + Vu * 1e3 / (2.5 * d1))
+        s2 = Asv * 0.87 * fy / max((tve - tc) * bw, 1e-9) if tve > tc else 1e9
+        s_lim = min(x1, (x1 + y1) / 4, 300)       # Cl. 26.5.1.7 (a)
+        s = min(s1, s2, s_lim)
+        if s >= 75 or leg == 12:
+            break
+    s = max(math.floor(s / 25) * 25, 75 if s >= 75 else 50)
+    old_s = out["shear"]["spacing"]
+    if old_s != old_s or s < old_s or leg > 8:
+        out["shear"].update(spacing=s, stirrups=f"2L-{leg}φ @ {s:.0f}", leg=leg)
+    steps.append(f"Links (Cl. 41.4.3): b1 = {b1:.0f}, d1 = {d1:.0f} mm → sv ≤ {s1:.0f} (torsion + shear), "
+                 + (f"≤ {s2:.0f} ((τve − τc) rule), " if s2 < 1e8 else "")
+                 + f"≤ min(x1, (x1+y1)/4, 300) = {s_lim:.0f} → **closed 2L-{leg}φ @ "
+                 f"{out['shear']['spacing']:.0f} mm**, 135° hooks (Cl. 26.5.1.7)")
+    # side face bars (Cl. 26.5.1.7 b, 26.5.1.3)
+    if D > 450:
+        A_side = 0.001 * bw * (D - b.slab_t if D > b.slab_t else D)
+        n_face = max(1, math.ceil((D - 2 * cover - 2 * 16) / 300) - 1)
+        phi_s = 10 if code.bar_area(10) * 2 * n_face >= A_side else 12
+        out["side_bars"] = f"{n_face}-{phi_s}φ each face"
+        steps.append(f"Depth {D:.0f} > 450 mm → side bars **{out['side_bars']}** (0.1 % of web area, ≤ 300 mm apart)")
+    else:
+        steps.append("Depth ≤ 450 mm → corner bars are enough as torsion longitudinal steel (Cl. 26.5.1.7 b)")
+    return status
+
+
 # ==========================================================================
 # 1. TWO-WAY / ONE-WAY SLABS (IS 456 Annex D, Table 26)
 # ==========================================================================
@@ -291,6 +450,12 @@ def design_beam_span(b: Building, sv: dict, name="") -> dict:
         steps.append(f"→ provide **2-legged 8φ stirrups @ {spacing:.0f} mm c/c** "
                      f"(max {sv_max:.0f}, min-steel limit {sv_min:.0f} mm)")
     out["shear"] = {"Vu": Vu, "tau_v": tv, "tau_c": tc, "stirrups": f"2L-8φ @ {spacing:.0f}", "spacing": spacing}
+
+    # torsion (IS 456 Cl. 41) — equilibrium torsion from cantilever slabs
+    Tu = sv.get("Tu", 0.0)
+    if Tu > 0.5:
+        if torsion_design(b, out, sv, bw, D, d, tc, steps) == "REVISE":
+            status = "REVISE"
 
     # deflection (Cl. 23.2.1)
     if not math.isnan(out["bottom"]["area"]):

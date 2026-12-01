@@ -60,6 +60,8 @@ def beam_elevation(det: dict) -> bytes:
         off = lvl[k] * 0.07 * H
         lvl[k] = (lvl[k] + 1) % 4
         y = (H - cov - off) if top else (cov + off)
+        if d.get("side"):
+            y = H / 2
         colr = (COL["top_x"] if d.get("extra") else COL["top"]) if top else (COL["bot_x"] if d.get("extra") else COL["bot"])
         ax.plot([d["x0"], d["x1"]], [y, y], color=colr, lw=2.2, solid_capstyle="butt", zorder=3)
         if b.shape in ("L", "U"):

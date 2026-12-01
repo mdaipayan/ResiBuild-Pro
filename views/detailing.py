@@ -162,6 +162,13 @@ Tie crossing bars with annealed binding wire of at least 0.9 mm; use one cover b
   Ductile: all laps in the middle half of a span, links ≤ 150 mm over the lap, ≤ 50 % bars lapped at one section.
 - Ductile links: 2d from each face at the design end spacing, first link 50 mm from the face.
 
+**Torsion (IS 456 Cl. 41, 26.5.1.7):** edge beams that carry a balcony get closed links at the torsion
+spacing (≤ x1, (x1 + y1)/4, 300 mm), extra top bars for Me1 = Mu + Mt and side-face bars when D > 450 mm,
+anchored Ld into the supports.
+
+**Cantilever slabs (SP 34 Fig. 9.7):** main bars at the top, bent down at the tip, taken over the edge beam
+and Ld into the floor slab; top distribution bars 8φ at 0.12 %.
+
 **Slabs (SP 34 Cl. 9.4, IS 456 Annex D):**
 - Bottom bars full span into the supports (short span bars in the outer layer).
 - Top bars over continuous edges 0.15 l from the face; alternate bars 0.30 l.

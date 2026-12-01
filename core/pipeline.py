@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from .analysis import run_full_analysis, span_design_values
-from .design import design_beam_span, design_column, design_slab_panel, frame_moments_at_column
+from .design import (design_beam_span, design_cantilever, design_column, design_slab_panel,
+                     frame_moments_at_column)
 from .foundations import design_foundations
 from .model import Building
 
@@ -34,10 +35,12 @@ def run_all(b: Building) -> dict:
         columns.append(cd)
     footings, f_notes, f_map = design_foundations(b, cols, lines)
 
-    statuses = ([s["status"] for v in slabs.values() for s in v]
+    cants = [design_cantilever(b, c, b.beam_size(True, int(c.get("level", 1)))[0])
+             for c in (getattr(b, "cantilevers", None) or [])]
+    statuses = ([s["status"] for v in slabs.values() for s in v] + [c["status"] for c in cants]
                 + [sp["status"] for bm in beams for sp in bm["spans"]]
                 + [c["status"] for c in columns] + [f["status"] for f in footings])
-    out = {"lines": lines, "col_loads": cols, "slabs": slabs, "beams": beams,
+    out = {"lines": lines, "col_loads": cols, "slabs": slabs, "beams": beams, "cantilevers": cants,
             "columns": columns, "footings": footings,
             "foundation_notes": f_notes, "footing_of": f_map,
             "n_revise": sum(s == "REVISE" for s in statuses), "n_members": len(statuses), "basis": "gravity"}

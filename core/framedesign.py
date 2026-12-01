@@ -154,8 +154,9 @@ def design_beams_from_frame(b, res, s, ductile):
             sag, V = max(sag, Mx.max()), max(V, abs(f[2]), abs(f[8]))
         bl = lines[e.tag["line"]]
         bb = b.with_beam(bl.bw, bl.D)
+        from .analysis import span_torque
         sv = {"span": e.tag["span"] + 1, "L": e.L, "Mu_sag": max(sag, 0), "Mu_hog_left": max(hog_i, 0),
-              "Mu_hog_right": max(hog_j, 0), "Vu": V}
+              "Mu_hog_right": max(hog_j, 0), "Vu": V, "Tu": span_torque(bl, e.tag["span"])}
         sp = design_beam_span(bb, sv, bl.name)
         sp["steps"].insert(1, f"Design forces = envelope of {len(combos)} IS 1893 combinations from the 3D frame: "
                               f"hogging L {hog_i:.1f} ({gov.get('hog_i', '—')}), hogging R {hog_j:.1f} "
@@ -164,7 +165,17 @@ def design_beams_from_frame(b, res, s, ductile):
         sp["frame_env"] = {"hog_i": hog_i, "hog_j": hog_j, "sag": sag, "V": V}
         if ductile:
             w_g = 1.2 * (e.udl["DL"] + e.udl["LL"])
+            tors = sp["shear"].get("torsion")
+            s_t, leg_t = sp["shear"]["spacing"], sp["shear"].get("leg", 8)
             sp = is13920_beam(bb, sp, e.L, w_g, bl.bw, bl.D)
+            if tors:      # torsion links govern if closer / bigger than the IS 13920 hoops
+                sh = sp["shear"]
+                leg = max(sh.get("leg", 8), leg_t)
+                s_end = min(sh["spacing_end"], s_t)
+                s_mid = min(sh["spacing"], s_t)
+                sh.update(spacing=s_mid, spacing_end=s_end, leg=leg, torsion=tors,
+                          stirrups=f"2L-{leg}φ @ {s_end} (2d at ends) / {s_mid} (middle)")
+                sp["steps"].append(f"Torsion links and IS 13920 hoops combined → **{sh['stirrups']}**")
         out[bl.name]["spans"][e.tag["span"]] = sp
     return [out[bm["line"].name] for bm in res["beams"]]
 
@@ -538,6 +549,7 @@ def frame_design(b, res):
                       "frame_type": s["frame_type"], "ductile": ductile, "R": s["R"]},
                basis="frame")
     statuses = ([sp["status"] for v in res["slabs"].values() for sp in v]
+                + [c["status"] for c in res.get("cantilevers", [])]
                 + [sp["status"] for bm in beams for sp in bm["spans"]]
                 + [c["status"] for c in columns] + [f["status"] for f in footings])
     drift_fail = s["worst_drift"] > 0.004

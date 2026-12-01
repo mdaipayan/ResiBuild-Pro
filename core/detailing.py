@@ -444,6 +444,20 @@ def detail_beam(b, bm: dict, ductile: bool, n_members: int = 1, prefix: str = ""
         else:
             notes.append("IS 13920 cl. 6.2.4: steel at every face ≥ ¼ of the largest top steel ✅")
 
+    # ---- side-face bars for torsion / deep beams (IS 456 Cl. 26.5.1.3, 26.5.1.7 b)
+    for i in range(ns):
+        txt = sp[i].get("side_bars")
+        if not txt:
+            continue
+        m_ = re.match(r"(\d+)-(\d+)φ", txt)
+        n_f, phi_s = int(m_.group(1)), int(m_.group(2))
+        Ld_s = code.dev_length(phi_s, fy, fck)
+        a = max(x0, X[i] + c[i] / 2 - Ld_s)
+        e = min(x1, X[i + 1] - c[i + 1] / 2 + Ld_s)
+        rows.append(Bar(name, next(mk), f"Side-face bars, span {i + 1}", phi_s, "A", {"A": e - a}, 2 * n_f,
+                        n_members, f"{txt}, Ld into the supports (torsion, IS 456 Cl. 26.5.1.7)",
+                        draw={"x0": a, "x1": e, "top": False, "side": True}))
+
     # ---- links
     A_out = bw - 2 * cov
     B_out = D - 2 * cov
@@ -816,6 +830,35 @@ def detail_footings(b, res: dict) -> dict:
     return {"bars": rows, "notes": notes, "lump_kg": lump}
 
 
+# ------------------------------------------------------------------ cantilever slabs
+def detail_cantilevers(b, res: dict) -> list[Bar]:
+    rows: list[Bar] = []
+    cov = b.clear_cover_slab
+    for k, (c, dsg) in enumerate(zip(b.cantilevers or [], res.get("cantilevers", [])), start=1):
+        spans = b.x_spans if c.get("edge") in ("bottom", "top") else b.y_spans
+        i0, i1 = int(c.get("from", 1)) - 1, int(c.get("to", 1)) - 1
+        run = sum(spans[i0:i1 + 1]) * 1000
+        bw = b.beam_size(True, int(c.get("level", 1)))[0]
+        a = float(c["a"]) * 1000
+        t = float(c.get("t", 125))
+        phi, s_, Ld = dsg["phi"], dsg["spacing"], dsg["Ld"]
+        tip_leg = max(0.6 * t, 100) - 2 * cov
+        mem = f"Cantilever {c.get('name', k)}"
+        rows.append(Bar(mem, f"K{k}-1", "Main bars (top)", phi, "L",
+                        {"A": a - cov + bw + Ld, "B": tip_leg}, math.floor((run - 2 * cov) / s_) + 1, 1,
+                        f"@ {s_} c/c, over the edge beam and Ld = {Ld:.0f} mm into the floor slab; bent down at the tip",
+                        kind="slab"))
+        sd = dsg["dist_spacing"]
+        L_d = run - 2 * cov
+        lap = lap_length(8, b.fy, b.fck)
+        pieces = max(1, math.ceil((L_d - lap) / (STOCK - lap)))
+        each = (L_d + (pieces - 1) * lap) / pieces
+        rows.append(Bar(mem, f"K{k}-2", "Distribution bars (top, under main bars)", 8, "A", {"A": each},
+                        (math.floor((a - cov) / sd) + 1) * pieces, 1,
+                        f"@ {sd} c/c" + (f", {pieces} pieces lapped {lap:.0f} mm" if pieces > 1 else ""), kind="slab"))
+    return rows
+
+
 # ------------------------------------------------------------------ whole building
 def building_bbs(b, res: dict, ductile: bool) -> dict:
     beams = []
@@ -829,7 +872,7 @@ def building_bbs(b, res: dict, ductile: bool) -> dict:
         slabs.append(detail_slabs(b, panels, lvl, beam_bw=b.beam_b if hasattr(b, "beam_b") else 230.0,
                                   n_members=n))
     return {"beams": beams, "slabs": slabs, "columns": detail_columns(b, res, ductile),
-            "footings": detail_footings(b, res)}
+            "footings": detail_footings(b, res), "cantilevers": detail_cantilevers(b, res)}
 
 
 def all_bars(det: dict) -> list[Bar]:
@@ -841,6 +884,7 @@ def all_bars(det: dict) -> list[Bar]:
     for c in det.get("columns", {}).get("types", []):
         out += c["bars"]
     out += det.get("footings", {}).get("bars", [])
+    out += det.get("cantilevers", [])
     return out
 
 
@@ -849,7 +893,7 @@ def steel_by_member(det: dict) -> dict:
     return {"Footings": sum(x.kg for x in det["footings"]["bars"]) + det["footings"]["lump_kg"],
             "Columns": sum(x.kg for c in det["columns"]["types"] for x in c["bars"]),
             "Beams": sum(x.kg for d in det["beams"] for x in d["bars"]),
-            "Slabs": sum(x.kg for s in det["slabs"] for x in s["bars"])}
+            "Slabs": sum(x.kg for s in det["slabs"] for x in s["bars"]) + sum(x.kg for x in det.get("cantilevers", []))}
 
 
 def summary(bars: list[Bar], wastage: float = 0.0) -> list[dict]:

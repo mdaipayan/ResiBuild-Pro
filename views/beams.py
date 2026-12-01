@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -12,6 +14,76 @@ if res.get("basis") == "frame":
 else:
     st.caption("Design forces: continuous beams on knife-edge supports, gravity only.")
 
+# ---------------- balconies / chajjas → torsion on edge beams ----------------
+nx_, ny_ = len(b.x_spans), len(b.y_spans)
+EDGES = {"bottom": f"Grid A (bottom, X-dir)", "top": f"Grid {chr(65 + ny_)} (top, X-dir)",
+         "left": "Grid 1 (left, Y-dir)", "right": f"Grid {nx_ + 1} (right, Y-dir)"}
+LEVELS = {k: (f"Floor {k}" if k < b.n_storeys else "Roof") for k in range(1, b.n_storeys + 1)}
+n_cant = len(b.cantilevers or [])
+with st.expander(f"🏗️ Balconies & chajjas (cantilever slabs) — torsion on edge beams ({n_cant})",
+                 expanded=bool(n_cant)):
+    st.caption("A slab that projects out from an edge beam twists that beam (equilibrium torsion). "
+               "The app adds the slab load to the beam, designs the beam for torsion (IS 456 Cl. 41) and "
+               "designs the cantilever slab itself (SP 34 Fig. 9.7). Edge load = railing or parapet at the tip.")
+    rows_c = [{"Name": c.get("name", ""), "Level": LEVELS.get(int(c.get("level", 1)), "Floor 1"),
+               "Edge": EDGES[c.get("edge", "bottom")], "From span": int(c.get("from", 1)),
+               "To span": int(c.get("to", 1)), "Projection a (m)": float(c.get("a", 1.0)),
+               "Root thickness (mm)": float(c.get("t", 125)), "Live load (kN/m²)": float(c.get("ll", 3.0)),
+               "Edge load (kN/m)": float(c.get("edge_load", 0.0))} for c in (b.cantilevers or [])]
+    cols_cfg = {
+        "Level": st.column_config.SelectboxColumn(options=list(LEVELS.values()), required=True),
+        "Edge": st.column_config.SelectboxColumn(options=list(EDGES.values()), required=True),
+        "From span": st.column_config.NumberColumn(min_value=1, max_value=max(nx_, ny_), step=1),
+        "To span": st.column_config.NumberColumn(min_value=1, max_value=max(nx_, ny_), step=1),
+        "Projection a (m)": st.column_config.NumberColumn(min_value=0.3, max_value=2.5, step=0.05),
+        "Root thickness (mm)": st.column_config.NumberColumn(min_value=100, max_value=250, step=5),
+        "Live load (kN/m²)": st.column_config.NumberColumn(min_value=0.75, max_value=5.0, step=0.25,
+                                                           help="IS 875-2: balconies 3.0; chajja (no access) 0.75"),
+        "Edge load (kN/m)": st.column_config.NumberColumn(min_value=0.0, max_value=10.0, step=0.25,
+                                                          help="MS railing ≈ 0.5; 1 m brick parapet 115 mm ≈ 2.7"),
+    }
+    blank = pd.DataFrame(rows_c, columns=["Name", "Level", "Edge", "From span", "To span", "Projection a (m)",
+                                          "Root thickness (mm)", "Live load (kN/m²)", "Edge load (kN/m)"])
+    ed = st.data_editor(blank, num_rows="dynamic", hide_index=True, width="stretch", column_config=cols_cfg,
+                        key="cant_editor")
+    eb = b.beam_groups.get("edge") or (b.beam_b, b.beam_D)
+    g1, g2, g3 = st.columns([1, 1, 2])
+    ebw = g1.number_input("Edge beam width (mm)", 200, 500, int(eb[0]), 5)
+    ebd = g2.number_input("Edge beam depth (mm)", 300, 900, int(eb[1]), 25)
+    if g3.button("✅ Apply balconies and edge beam size", type="primary"):
+        inv_e = {v: k for k, v in EDGES.items()}
+        inv_l = {v: k for k, v in LEVELS.items()}
+        recs = []
+        for _, r_ in ed.dropna(subset=["Edge", "Projection a (m)"]).iterrows():
+            f_, t_ = int(r_["From span"] or 1), int(r_["To span"] or r_["From span"] or 1)
+            recs.append({"name": str(r_["Name"] or f"Balcony {len(recs) + 1}"), "level": inv_l.get(r_["Level"], 1),
+                         "edge": inv_e[r_["Edge"]], "from": min(f_, t_), "to": max(f_, t_),
+                         "a": float(r_["Projection a (m)"]), "t": float(r_["Root thickness (mm)"] or 125),
+                         "ll": float(r_["Live load (kN/m²)"] or 3.0), "edge_load": float(r_["Edge load (kN/m)"] or 0)})
+        groups = dict(b.beam_groups)
+        if (ebw, ebd) != (b.beam_b, b.beam_D) or "edge" in groups:
+            groups["edge"] = (float(ebw), float(ebd))
+        st.session_state.building = replace(b, cantilevers=recs, beam_groups=groups)
+        st.rerun()
+    for cd in res.get("cantilevers", []):
+        st.markdown(f"**{cd['name']}** — top {cd['phi']}φ @ {cd['spacing']} c/c, distribution 8φ @ "
+                    f"{cd['dist_spacing']} c/c · {status_badge(cd['status'])}")
+        learn_steps(cd["steps"], f"Cantilever slab {cd['name']} — calculation")
+    tors = [(bm["line"].name, sp) for bm in res["beams"] for sp in bm["spans"] if sp["shear"].get("torsion")]
+    if tors:
+        st.markdown("**Edge beams with torsion**")
+        st.dataframe(pd.DataFrame([{
+            "Beam": n, "Span": sp["span"], "Tu (kN·m)": round(sp["shear"]["torsion"]["Tu"], 1),
+            "Ve (kN)": round(sp["shear"]["torsion"]["Ve"], 1), "τve (N/mm²)": round(sp["shear"]["torsion"]["tau_ve"], 2),
+            "Top L / R": f"{sp['top_left']['bars']} / {sp['top_right']['bars']}", "Bottom": sp["bottom"]["bars"],
+            "Links": sp["shear"]["stirrups"], "Side bars": sp.get("side_bars", "—"),
+            "Status": status_badge(sp["status"])} for n, sp in tors]), hide_index=True, width="stretch")
+        bad = [sp["shear"]["torsion"].get("suggest") for _, sp in tors if sp["shear"]["torsion"].get("suggest")]
+        if bad:
+            sz = max(bad)
+            st.error(f"Edge beam too small for the balcony torque — try about **{sz[0]} × {sz[1]} mm** above, or carry "
+                     "the balcony on cantilever beams projecting from the columns.")
+
 rows = []
 for bm in res["beams"]:
     for sp in bm["spans"]:
@@ -21,6 +93,7 @@ for bm in res["beams"]:
                      "Mu− L / R (kN·m)": f"{sp['top_left']['Mu']:.1f} / {sp['top_right']['Mu']:.1f}",
                      "Bottom": sp["bottom"]["bars"], "Top left": sp["top_left"]["bars"],
                      "Top right": sp["top_right"]["bars"], "Stirrups": sp["shear"]["stirrups"],
+                     "Tu (kN·m)": round(sp["shear"]["torsion"]["Tu"], 1) if sp["shear"].get("torsion") else 0.0,
                      "Status": status_badge(sp["status"])})
 df = pd.DataFrame(rows)
 level = st.radio("Level", df["Beam"].str.split("– ").str[1].unique(), horizontal=True)

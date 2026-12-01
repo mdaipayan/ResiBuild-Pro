@@ -117,6 +117,9 @@ class BeamLine:
     wd: list = field(default_factory=list)   # service dead UDL per span, kN/m
     wl: list = field(default_factory=list)   # service live UDL per span, kN/m
     load_notes: list = field(default_factory=list)
+    td: list = field(default_factory=list)   # service dead torque per span, kN·m/m (cantilever slabs)
+    tl: list = field(default_factory=list)   # service live torque per span, kN·m/m
+    cant: list = field(default_factory=list) # names of cantilevers on each span
     # results
     x: np.ndarray = None
     M_pos: np.ndarray = None
@@ -134,6 +137,29 @@ class BeamLine:
 def level_names(b: Building):
     names = ["Plinth"] + [f"Floor {i}" for i in range(1, b.n_storeys)] + ["Roof"]
     return names
+
+
+def cantilever_line_loads(b: Building, c: dict, bw_mm: float) -> dict:
+    """Service loads a cantilever slab puts on its supporting edge beam, per metre run.
+
+    Vertical: w·a + P.  Torque about the beam centre line: w·a·(a/2 + b/2) + P·(a + b/2).
+    """
+    a = float(c.get("a", 1.0))
+    t = float(c.get("t", 125)) / 1000
+    half = bw_mm / 2000
+    g = t * b.unit_wt_concrete + b.floor_finish          # dead load of the slab, kN/m²
+    q = float(c.get("ll", 3.0))                          # IS 875-2: balconies 3.0 kN/m²
+    P = float(c.get("edge_load", 0.0))                   # railing / parapet at the tip, kN/m
+    return {"wd": g * a + P, "wl": q * a,
+            "td": g * a * (a / 2 + half) + P * (a + half), "tl": q * a * (a / 2 + half)}
+
+
+def _cant_on(b: Building, li: int, edge: str, span: int):
+    """Cantilevers at level li on the given outer edge covering span index (0-based)."""
+    for c in getattr(b, "cantilevers", []) or []:
+        if int(c.get("level", 1)) == li and c.get("edge") == edge and \
+                int(c.get("from", 1)) - 1 <= span <= int(c.get("to", 1)) - 1:
+            yield c
 
 
 def build_beam_lines(b: Building) -> list:
@@ -167,7 +193,7 @@ def build_beam_lines(b: Building) -> list:
         for j in range(ny + 1):
             ext = j in (0, ny)
             bw, D, sw, wall, note = base(ext)
-            wd, wlv = [], []
+            wd, wlv, tq_d, tq_l, cn = [], [], [], [], []
             for i, sx in enumerate(b.x_spans):
                 d, l = sw + wall, 0.0
                 if sl is not None:
@@ -180,18 +206,29 @@ def build_beam_lines(b: Building) -> list:
                             dl_p = sl["dl"] + extra.get((li, i, pj), 0.0)
                             d += equivalent_udl_from_slab(dl_p, lx, ly, long_edge, one_way)
                             l += equivalent_udl_from_slab(sl["ll"], lx, ly, long_edge, one_way)
+                tdd = tll = 0.0
+                names_ = []
+                edge = "bottom" if j == 0 else "top" if j == ny else None
+                if edge and li > 0:
+                    for c in _cant_on(b, li, edge, i):
+                        cl = cantilever_line_loads(b, c, bw)
+                        d, l, tdd, tll = d + cl["wd"], l + cl["wl"], tdd + cl["td"], tll + cl["tl"]
+                        names_.append(c.get("name", "cantilever"))
                 wd.append(d)
                 wlv.append(l)
+                tq_d.append(tdd)
+                tq_l.append(tll)
+                cn.append(names_)
             lines.append(BeamLine(
                 name=f"Beam {LETTERS[j]} (X-dir) – {lev}", grid=LETTERS[j], direction="X",
                 level=lev, level_index=li, spans=list(b.x_spans), external=ext, bw=bw, D=D,
-                wd=wd, wl=wlv, load_notes=[note]))
+                wd=wd, wl=wlv, load_notes=[note], td=tq_d, tl=tq_l, cant=cn))
 
         # Y-direction beams on numbered grid lines (x = const)
         for i in range(nx + 1):
             ext = i in (0, nx)
             bw, D, sw, wall, note = base(ext)
-            wd, wlv = [], []
+            wd, wlv, tq_d, tq_l, cn = [], [], [], [], []
             for j, sy in enumerate(b.y_spans):
                 d, l = sw + wall, 0.0
                 if sl is not None:
@@ -204,12 +241,23 @@ def build_beam_lines(b: Building) -> list:
                             dl_p = sl["dl"] + extra.get((li, pi, j), 0.0)
                             d += equivalent_udl_from_slab(dl_p, lx, ly, long_edge, one_way)
                             l += equivalent_udl_from_slab(sl["ll"], lx, ly, long_edge, one_way)
+                tdd = tll = 0.0
+                names_ = []
+                edge = "left" if i == 0 else "right" if i == nx else None
+                if edge and li > 0:
+                    for c in _cant_on(b, li, edge, j):
+                        cl = cantilever_line_loads(b, c, bw)
+                        d, l, tdd, tll = d + cl["wd"], l + cl["wl"], tdd + cl["td"], tll + cl["tl"]
+                        names_.append(c.get("name", "cantilever"))
                 wd.append(d)
                 wlv.append(l)
+                tq_d.append(tdd)
+                tq_l.append(tll)
+                cn.append(names_)
             lines.append(BeamLine(
                 name=f"Beam {i + 1} (Y-dir) – {lev}", grid=str(i + 1), direction="Y",
                 level=lev, level_index=li, spans=list(b.y_spans), external=ext, bw=bw, D=D,
-                wd=wd, wl=wlv, load_notes=[note]))
+                wd=wd, wl=wlv, load_notes=[note], td=tq_d, tl=tq_l, cant=cn))
     return lines
 
 
@@ -251,8 +299,17 @@ def span_design_values(bl: BeamLine) -> list:
             "Mu_hog_left": float(max(-Mn[0], 0.0)),
             "Mu_hog_right": float(max(-Mn[-1], 0.0)),
             "Vu": float(bl.V_env[seg].max()),
+            "Tu": span_torque(bl, i),
         })
     return out
+
+
+def span_torque(bl: BeamLine, i: int) -> float:
+    """Factored equilibrium torque at the supports of span i (kN·m): beam held against twist at both
+    columns, uniform torque t → T = t·L/2 at each end (IS 456 Cl. 41, load factor 1.5)."""
+    if not bl.td:
+        return 0.0
+    return 1.5 * (bl.td[i] + bl.tl[i]) * bl.spans[i] / 2
 
 
 # --------------------------------------------------------------------------

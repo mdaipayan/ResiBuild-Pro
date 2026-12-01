@@ -85,6 +85,10 @@ class Building:
     survey: dict = field(default_factory=dict)
     # ---- Heavy area loads on slabs: swimming pool, water tank (see core/heavyload.py) ----
     heavy_loads: list = field(default_factory=list)
+    # ---- Cantilever slabs (balconies, chajjas) on outer edge beams → equilibrium torsion (IS 456 Cl. 41) ----
+    # each: {"name", "level" (1 = Floor 1 … n = Roof), "edge" (bottom/top/left/right), "from", "to" (span
+    #        numbers, 1-based), "a" projection m, "t" root thickness mm, "ll" kN/m², "edge_load" kN/m at the tip}
+    cantilevers: list = field(default_factory=list)
     # ---- Vastu planning (traditional guidelines; does not affect structural design) ----
     vastu: dict = field(default_factory=dict)
     # ---- Seismic (IS 1893 Part 1:2016) ----
