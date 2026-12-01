@@ -518,7 +518,22 @@ def test_stair_geometry_and_hand_check():
 
 # ---------------------------------------------------------------- detailing & BBS
 def test_cutting_length_geometry():
+    import math as m
     from core import detailing as dt
+    # IS 2502 Table II: hook / bend allowance 9d/5d (k=2), 13d/6d (k=4), 17d/7d (k=6)
+    for k, H, B in ((2, 9, 5), (4, 13, 6), (6, 17, 7)):
+        h = m.pi * (k + 0.5) + 4 - (k + 1)
+        bnd = m.pi / 2 * (k + 0.5) + 4 - (k + 1)
+        assert abs(h - H) < 0.5 and abs(bnd - B) < 0.25
+        assert abs(dt.bend_deduction(1, 90, k) - (k / 2 + 1)) < 0.25        # IS 2502: ½R + d
+    # IS 2502 Table VIII ref. A: link 2(A+E) + 24d (inside dims), same 8d legs → within 0.5 %
+    for A, B, p in ((180, 400, 8), (230, 500, 10), (300, 600, 10)):
+        assert abs(dt.cl_link(A, B, p, ext=8 * p) - dt.is2502_formula("LINK", {"A": A, "B": B}, p)
+                   + 2 * max(0, 75 - 8 * p)) < 0.005 * dt.cl_link(A, B, p)
+    # IS 2502 cl. 5.1.1 rounding and Table XI tolerances
+    assert dt.round_up_25(1281) == 1300 and dt.round_up_25(1300) == 1300
+    assert dt.tolerance("A", 5000) == "±25" and dt.tolerance("LINK", 1300) == "+5 / −10"
+    assert dt.k_main(32) == 6 and dt.k_main(16) == 4
     # 90° bend, HYSD r = 4φ: deduction ≈ 2.93φ (site rule uses 2φ)
     assert abs(dt.bend_deduction(10) / 10 - 2.93) < 0.01
     # SP 34 Table 5.10 example link: 8φ, 260 × 480 mm → 1.59 m (pre-amendment hook 65 mm)

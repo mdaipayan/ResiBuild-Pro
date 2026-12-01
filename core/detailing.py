@@ -2,10 +2,11 @@
 
 Rules used (numbers only — no code text is reproduced):
   * Cutting lengths are computed from the real bar geometry: centre-line length,
-    internal bend radius r = k·φ (k = 4 for HYSD bars, SP 34 Table 4.1),
-    135° hooks on links with extension max(8φ, 75 mm) (IS 13920 Amd 1/2).
-    A simple site rule (deduct 2φ per 90° bend, add 10φ per 135° hook) is shown
-    beside it as a cross-check.
+    internal bend radius r = k·φ (k = 4 for HYSD bars, 6 above 25 mm — SP 34
+    Table 4.1, IS 2502 Fig. 1), 135° hooks on links with extension max(8φ, 75 mm)
+    (IS 2502 cl. 3.3, IS 13920 Amd 1/2). The IS 2502 table formula is shown beside
+    it as a cross-check, and the scheduled length is rounded up to the next 25 mm
+    (IS 2502 cl. 5.1.1) with the Table XI tolerance.
   * Beams: simplified curtailment of SP 34 Fig. 8.15 (continuous) / 8.16 (simply
     supported): two continuous bars top and bottom, extra bottom bars stop at
     0.10 L (end support) / 0.15 L (interior support), extra top bars run 0.25 L
@@ -43,8 +44,14 @@ def unit_wt(phi: float) -> float:
 
 
 # ------------------------------------------------------------------ geometry
-def bend_deduction(phi: float, angle_deg: float = 90, k: float = K_HYSD) -> float:
+def k_main(phi: float) -> float:
+    """Internal bend radius factor for HYSD/cold-worked bars: 4, raised to 6 above 25 mm (IS 2502 Fig. 1)."""
+    return 6 if phi > 25 else K_HYSD
+
+
+def bend_deduction(phi: float, angle_deg: float = 90, k: float | None = None) -> float:
     """Outside dimensions minus true centre-line length for one bend (mm)."""
+    k = k_main(phi) if k is None else k
     r = k * phi
     th = math.radians(angle_deg)
     # two outside tangent lengths replaced by the arc on the centre line
@@ -86,19 +93,41 @@ def cl_link(A: float, B: float, phi: float, ext: float | None = None) -> float:
     return straight + corners + hooks
 
 
-def site_rule(shape: str, dims: dict, phi: float) -> float:
-    """Common site rule for cross-checking: −2φ per 90° bend, +10φ per 135° hook."""
+def is2502_formula(shape: str, dims: dict, phi: float) -> float:
+    """IS 2502 Tables III–VIII (approximate centre-line length), as a cross-check.
+
+    90° bend: deduct ½R + d (R = k·d).  Closed link with 135° hooks (Table VIII, ref. A):
+    2(A + E) + 24d on inside dimensions, i.e. 8d hook legs — plus the extra leg needed when
+    IS 13920's 75 mm minimum is larger than 8d.
+    """
+    ded = (k_main(phi) / 2 + 1) * phi
     if shape == "A":
         return dims["A"]
     if shape == "L":
-        return dims["A"] + dims["B"] - 2 * phi
+        return dims["A"] + dims["B"] - ded
     if shape == "U":
-        return dims["A"] + dims["B"] + dims["C"] - 4 * phi
+        return dims["A"] + dims["B"] + dims["C"] - 2 * ded
     if shape == "LINK":
-        return 2 * (dims["A"] + dims["B"]) - 3 * 2 * phi + 2 * max(10 * phi, 75 + 2 * phi)
+        Ai, Ei = dims["A"] - 2 * phi, dims["B"] - 2 * phi
+        return 2 * (Ai + Ei) + 24 * phi + 2 * max(0.0, 75 - 8 * phi)
     if shape == "CHAIR":
-        return dims["A"] * 2 + dims["B"] * 2 + dims["C"] - 4 * 2 * phi
+        return 2 * dims["A"] + 2 * dims["B"] + dims["C"] - 4 * ded
     return float("nan")
+
+
+def round_up_25(x: float) -> float:
+    """IS 2502 cl. 5.1.1: cutting length to the next greater whole 25 mm."""
+    return math.ceil(x / 25 - 1e-9) * 25
+
+
+def tolerance(shape: str, length: float) -> str:
+    """IS 2502 Table XI bending / cutting tolerance (mm)."""
+    if shape == "A":
+        return "±25"
+    for lim, t in ((750, "+3 / −5"), (1500, "+5 / −10"), (2500, "+6 / −15")):
+        if length <= lim:
+            return t
+    return "+7 / −25"
 
 
 SHAPES = {
@@ -140,12 +169,16 @@ class Bar:
     draw: dict = field(default_factory=dict)   # drawing data (x0, x1, y, etc.)
 
     @property
-    def length(self) -> float:           # mm
+    def length_exact(self) -> float:     # mm, true centre line
         return cutting_length(self.shape, self.dims, self.phi)
 
     @property
-    def length_site(self) -> float:
-        return site_rule(self.shape, self.dims, self.phi)
+    def length(self) -> float:           # mm, as scheduled (IS 2502 cl. 5.1.1)
+        return round_up_25(self.length_exact)
+
+    @property
+    def length_is2502(self) -> float:
+        return is2502_formula(self.shape, self.dims, self.phi)
 
     @property
     def n_total(self) -> int:
@@ -165,8 +198,10 @@ class Bar:
                 "φ (mm)": self.phi, "Shape": self.shape,
                 "A": d.get("A"), "B": d.get("B"), "C": d.get("C"),
                 "No./member": self.n_per, "Members": self.n_mem, "Total no.": self.n_total,
+                "Exact length (mm)": round(self.length_exact),
+                "IS 2502 formula (mm)": round(self.length_is2502),
                 "Cutting length (mm)": round(self.length),
-                "Site rule (mm)": round(self.length_site),
+                "Tolerance (mm)": tolerance(self.shape, self.length_exact),
                 "Total length (m)": round(self.total_m, 2), "Weight (kg)": round(self.kg, 2),
                 "Remarks": self.remark}
 

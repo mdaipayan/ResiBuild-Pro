@@ -9,8 +9,8 @@ from core.framedesign import ductile_on
 from ui.state import keep, kv, results
 
 st.title("🧾 Detailing & bar bending schedule")
-st.caption("Beams and slabs · SP 34 (curtailment, schedule layout) · IS 456 Cl. 26 (anchorage, laps) · "
-           "IS 13920 Amd 1–2 (hooks 8φ ≥ 75 mm, laps, link spacing). Cutting lengths from true bar geometry.")
+st.caption("Beams and slabs · SP 34 (curtailment, schedule layout) · IS 2502 (bends, hooks, cutting lengths, "
+           "tolerances) · IS 456 Cl. 26 (anchorage, laps) · IS 13920 Amd 1–2 (hooks 8φ ≥ 75 mm, laps, links).")
 b = st.session_state.building
 res = results()
 ductile_auto = ductile_on(b)
@@ -80,10 +80,10 @@ with t3:
     full = pd.DataFrame([x.row() for x in bars])
     with st.expander("Full bar bending schedule", expanded=False):
         st.dataframe(full, hide_index=True, width="stretch")
-    diff = (full["Cutting length (mm)"] - full["Site rule (mm)"]).abs()
-    st.caption(f"Cross-check: geometric cutting length vs. site rule — largest difference "
-               f"{diff.max():.0f} mm per bar; total weight differs by "
-               f"{abs((full['Cutting length (mm)'] - full['Site rule (mm)']) * full['Total no.'] * full['φ (mm)'] ** 2 / 162 / 1000).sum():.1f} kg.")
+    diff = (full["Exact length (mm)"] - full["IS 2502 formula (mm)"]).abs()
+    st.caption(f"Cross-check: true centre-line length vs IS 2502 table formula — largest difference "
+               f"{diff.max():.0f} mm per bar. Scheduled lengths are rounded up to the next 25 mm "
+               "(IS 2502 cl. 5.1.1); bending tolerance from IS 2502 Table XI.")
 
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
@@ -103,10 +103,13 @@ with t3:
 
 with t4:
     st.markdown("""
-**Cutting length** — centre-line length of the bent bar. Internal bend radius 4φ for HYSD main bars
-(SP 34 Table 4.1) and 2φ for links. Link hooks 135° with extension **8φ, not less than 75 mm**
-(IS 13920 Amd 1 & 2 — the older 6φ / 65 mm value is withdrawn). A site rule (−2φ per 90° bend,
-+10φ per hook) is shown beside it as a cross-check.
+**Cutting length (IS 2502 : 1963, SP 34)** — true centre-line length of the bent bar. Internal bend
+radius 4φ for HYSD main bars (6φ above 25 mm) and 2φ for links. Link hooks 135° with a straight leg of
+**8φ, not less than 75 mm** (IS 2502 cl. 3.3; IS 13920 Amd 1 & 2 adds the 75 mm minimum).
+The IS 2502 table formula is shown beside it (90° bend: deduct ½R + d; link: 2(A+E) + 24d on inside
+dimensions). They agree within a few mm. The scheduled length is rounded **up to the next 25 mm**
+(cl. 5.1.1) and each bar carries its Table XI tolerance (straight bars ±25 mm).
+Tie crossing bars with annealed binding wire of at least 0.9 mm; use one cover block per point (IS 2502 cl. 7).
 
 **Beams (SP 34 Fig. 8.15/8.17, IS 456 Cl. 26.2):**
 - 2 bars continuous at top and bottom over the whole line.
