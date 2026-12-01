@@ -32,9 +32,11 @@ TEXTS = {
     }),
     "floating": ("Red", {
         "English": ("Floating column", "No column below this column on the lower floor. It must be shifted onto a "
-                                       "lower column or supported by a designed transfer beam."),
+                                       "lower column. IS 1893 (Amd 2, 2020) does not allow floating columns in the "
+                                       "frame that resists earthquake — a transfer beam is not an option here."),
         "Hinglish": ("Floating column", "Is column ke neeche, neeche wale floor me column nahi hai. Ise neeche ke "
-                                        "column par shift karna hoga, ya alag design wali beam chahiye."),
+                                        "column par shift karna hoga. IS 1893 (Amendment 2, 2020) ke hisaab se "
+                                        "floating column allowed nahi hai — beam par column nahi chalega."),
     }),
     "long_span": ("Red", {
         "English": ("Column missing / long span", "Here a column is missing, so the beam span becomes about {span} m. "

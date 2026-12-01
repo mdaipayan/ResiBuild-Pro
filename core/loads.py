@@ -1,4 +1,4 @@
-"""Gravity loads per IS 875 Part 1 (dead) and Part 2 (imposed).
+"""Gravity loads per IS 875 Part 1:2026 (dead) and Part 2 (imposed).
 
 Load factor 1.5 for DL + LL (IS 456 Table 18).
 """
@@ -32,9 +32,13 @@ def slab_loads(b: Building, roof: bool = False) -> dict:
     }
 
 
+PLASTER_UNIT_WT = 20.4   # kN/m^3, cement mortar/plaster (IS 875 Part 1:2026)
+
+
 def wall_load(b: Building, height_m: float) -> float:
-    """Line load of a brick wall of given height, kN/m (no deduction for openings)."""
-    return b.wall_t / 1000 * height_m * b.wall_unit_wt
+    """Line load of a masonry wall of given height incl. plaster on both faces, kN/m (no opening deduction)."""
+    plaster = 2 * getattr(b, "plaster_mm", 0.0) / 1000 * PLASTER_UNIT_WT
+    return height_m * (b.wall_t / 1000 * b.wall_unit_wt + plaster)
 
 
 def beam_self_weight(b: Building) -> float:

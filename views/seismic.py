@@ -9,7 +9,7 @@ from plotly.subplots import make_subplots
 from core.seismic import analyse
 from ui.state import learn_steps, results
 
-st.title("🌍 3D frame & earthquake analysis (IS 1893 Part 1:2016)")
+st.title("🌍 3D frame, earthquake & wind (IS 1893-1:2016, IS 875-3:2015)")
 b = st.session_state.building
 
 with st.form("eq"):
@@ -33,10 +33,24 @@ with st.form("eq"):
                         help="Auto: zones III–V (mandatory there); recommended in zone II too")
     binc = d3.number_input("Increase of SBC under earthquake (%)", 0.0, 50.0, float(b.bearing_increase), 5.0,
                            help="IS 1893 (Part 1):2016 Cl. 6.3.5.2 / Table 1 — depends on soil and foundation type")
+    st.markdown("**Wind (IS 875 Part 3:2015)**")
+    w1, w2, w3, w4, w5 = st.columns(5)
+    won = w1.toggle("Include wind load cases", b.wind_on)
+    vb = w2.number_input("Basic wind speed Vb (m/s)", 33.0, 55.0, float(b.wind_speed), 1.0,
+                         help="Annex A / Fig. 1: Nagpur 44, Mumbai 44, Pune 39, Delhi 47, Kolkata 50, Chennai 50")
+    tcs = {1: "1 – open sea coast / flat, no obstruction", 2: "2 – open terrain, scattered obstructions",
+           3: "3 – suburbs, towns, many houses", 4: "4 – city centre, tall buildings"}
+    tc = w3.selectbox("Terrain category", [1, 2, 3, 4], index=int(b.terrain_cat) - 1, format_func=tcs.get)
+    k3_ = w4.number_input("Topography k3", 1.0, 1.36, float(b.wind_k3), 0.01, help="1.0 on flat land; hill/ridge sites up to 1.36 (Annex C)")
+    k4_ = w5.selectbox("Cyclonic k4", [1.0, 1.15, 1.3], index=[1.0, 1.15, 1.3].index(b.wind_k4),
+                       help="1.0 except within 60 km of the east coast / Gujarat coast (6.3.4)")
+    if ft == "OMRF" and zone != "II":
+        st.warning("IS 1893 Table 9 Note 1: OMRF is not allowed in zones III–V — SMRF (R = 5) will be used.")
     if st.form_submit_button("✅ Apply and analyse", type="primary", width="stretch"):
         st.session_state.building = replace(b, seismic_zone=zone, seismic_soil=soil, importance=imp, frame_type=ft,
                                             period_formula=per, design_basis=basis, ductile_detailing=duct,
-                                            bearing_increase=binc)
+                                            bearing_increase=binc, wind_on=won, wind_speed=vb, terrain_cat=tc,
+                                            wind_k3=k3_, wind_k4=k4_)
         st.rerun()
 res_now = results()
 if res_now.get("basis") == "frame":
@@ -78,7 +92,14 @@ elif s["n_col_fail"] or s["n_beam_fail"]:
              "marked REVISE on the design pages (section too small). Increase sizes or run the Optimiser.")
 else:
     st.success("All current members pass the IS 1893 load combinations.")
-learn_steps(s["steps"], "Show the IS 1893 calculation")
+if s.get("wind"):
+    wx, wy = s["wind"]["X"].sum(), s["wind"]["Y"].sum()
+    gov = [d for d, w_ in (("X", wx), ("Y", wy)) if w_ > s["dir"][d]["VB"]]
+    st.info(f"Wind base shear (IS 875-3): X {wx:.0f} kN, Y {wy:.0f} kN vs earthquake X {s['dir']['X']['VB']:.0f} / "
+            f"Y {s['dir']['Y']['VB']:.0f} kN — "
+            + (f"**wind governs along {', '.join(gov)}**." if gov else "earthquake governs in both directions.")
+            + " Both are included in the member design combinations (never together).")
+learn_steps(s["steps"], "Show the IS 1893 / IS 875 calculation")
 
 # ---------------- storey table and profiles ----------------
 st.subheader("Storey forces, drift and irregularity")
@@ -87,20 +108,23 @@ for r in s["storeys"]:
     rows.append({"Storey": r["storey"], "h (m)": round(r["h"], 2), "W (kN)": round(r["W"], 0),
                  "Qx (kN)": round(r["Qx"], 1), "Vx (kN)": round(r["Vx"], 1),
                  "Drift X (‰)": round(r["ratio_X"] * 1000, 2), "Drift Y (‰)": round(r["ratio_Y"] * 1000, 2),
-                 "Δmax/Δavg X": round(r["torsion_X"], 2), "Δmax/Δavg Y": round(r["torsion_Y"], 2),
+                 "Δmax/Δave X": round(r["torsion_X"], 2), "Δmax/Δave Y": round(r["torsion_Y"], 2),
                  "Stiffness / storey above (X)": None if r["soft_X"] is None else round(r["soft_X"], 2)})
 df = pd.DataFrame(rows)
 st.dataframe(df, hide_index=True, width="stretch")
 flags = []
 for r in s["storeys"]:
     for d in ("X", "Y"):
-        if r[f"torsion_{d}"] > 1.5:
-            flags.append(f"Torsional irregularity (Δmax/Δavg = {r[f'torsion_{d}']:.2f} > 1.5) in {r['storey']}, {d}")
+        if r[f"torsion_{d}"] > 1.4:
+            flags.append(f"❌ Torsional irregularity (Δmax/Δave = {r[f'torsion_{d}']:.2f} > 1.4) in {r['storey']}, {d}: "
+                         "the structural configuration must be revised (IS 1893 Table 5(i), Amd 2).")
         elif r[f"torsion_{d}"] > 1.2:
-            flags.append(f"Torsion sensitive (Δmax/Δavg = {r[f'torsion_{d}']:.2f} > 1.2) in {r['storey']}, {d}")
+            flags.append(f"Torsional irregularity (Δmax/Δave = {r[f'torsion_{d}']:.2f}, between 1.2 and 1.4) in "
+                         f"{r['storey']}, {d}: revise the layout so the torsional mode period is shorter than the "
+                         "first two translational periods, then use 3D dynamic analysis (IS 1893 Table 5(i), Amd 2).")
         if r[f"soft_{d}"] is not None and r[f"soft_{d}"] < 1.0:
             flags.append(f"Soft storey ({r['storey']}, {d}): stiffness {r[f'soft_{d}']:.2f} × storey above "
-                         "(IS 1893:2016 Table 6 — check open ground floor / parking)")
+                         "(IS 1893:2016 Table 6, Amd 2 — use dynamic analysis and keep drift ≤ 0.2 % in this and lower storeys)")
 for f_ in flags:
     st.warning(f_)
 if not flags:

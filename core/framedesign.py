@@ -426,6 +426,15 @@ def footing_checks(b, res, s):
                 serv.append((f"DL{sgn}{q}", {"DL": 1, q: sg}, allow_eq))
                 fact.append((f"1.2(DL+LL{sgn}{q})", {"DL": 1.2, "LL": 1.2, q: 1.2 * sg}))
                 fact.append((f"1.5(DL{sgn}{q})", {"DL": 1.5, q: 1.5 * sg}))
+    if s.get("wind"):
+        for d in ("X", "Y"):
+            for sg in (1, -1):
+                q = f"WL{d}"
+                sgn = "+" if sg > 0 else "−"
+                serv.append((f"DL+LL{sgn}{q}", {"DL": 1, "LL": 1, q: sg}, allow_eq))
+                serv.append((f"DL{sgn}{q}", {"DL": 1, q: sg}, allow_eq))
+                fact.append((f"1.2(DL+LL{sgn}{q})", {"DL": 1.2, "LL": 1.2, q: 1.2 * sg}))
+                fact.append((f"1.5(DL{sgn}{q})", {"DL": 1.5, q: 1.5 * sg}))
 
     def react(ei, e, fac, Df):
         f = sum(v * F[c][ei] for c, v in fac.items())

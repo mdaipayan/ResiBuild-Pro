@@ -42,7 +42,8 @@ class Building:
     floor_finish: float = 1.0     # kN/m^2
     roof_finish: float = 1.5      # kN/m^2 (waterproofing + screed)
     wall_t: float = 230.0         # mm, brick wall on beams
-    wall_unit_wt: float = 20.0    # kN/m^3, burnt clay brick masonry
+    wall_unit_wt: float = 19.25   # kN/m^3, common burnt clay brick masonry without plaster (IS 875-1:2026)
+    plaster_mm: float = 12.0      # mm cement plaster on each face of walls (20.4 kN/m^3, IS 875-1:2026)
     parapet_h: float = 1.0        # m
     internal_wall_fraction: float = 0.7  # share of internal beam length carrying a wall
     opening_fraction: float = 0.2        # doors + windows, share of wall area
@@ -95,6 +96,12 @@ class Building:
     design_basis: str = "Frame + earthquake"      # or "Gravity only (continuous beams)"
     ductile_detailing: str = "Auto"               # "Auto" (IS 13920 in zones III–V), "Always", "Never"
     bearing_increase: float = 25.0                # % increase of SBC under earthquake (IS 1893 Cl. 6.3.5.2)
+    # ---- Wind (IS 875 Part 3:2015) ----
+    wind_on: bool = True
+    wind_speed: float = 44.0            # Vb, m/s (Annex A: Nagpur 44)
+    terrain_cat: int = 3                # 1 open sea/flat … 2 open, scattered … 3 suburbs/towns … 4 city centre
+    wind_k3: float = 1.0                # topography
+    wind_k4: float = 1.0                # cyclonic importance (1.0 outside the 60 km coastal belt)
 
     # ---------- derived geometry ----------
     @property

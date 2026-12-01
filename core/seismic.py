@@ -8,7 +8,9 @@ Steps
   5. Accidental eccentricity ±0.05·b at every diaphragm (Cl. 7.8.2) → 4 lateral cases.
   6. Load combinations (Cl. 6.3.4.1): 1.5(DL+IL); 1.2(DL+IL±EL); 1.5(DL±EL); 0.9DL±1.5EL.
   7. Storey drift ≤ 0.004·h under the design lateral force with load factor 1.0 (Cl. 7.11.1).
-  8. Torsional irregularity (Δmax/Δavg > 1.5 → irregular; 1.2–1.5 flagged) and soft storey (Table 5, 6).
+  8. Torsional irregularity per Amd 2: Δmax/Δave with Δave = (Δmax+Δmin)/2 of total floor displacement;
+     1.2–1.4 → revise + dynamic analysis, > 1.4 → configuration must be revised. Soft storey (Table 6).
+  9. Wind (IS 875-3:2015) as separate load cases WLX, WLY with their own combinations.
   9. Check of the members designed by ResiBuild under all combinations (demand/capacity ratios).
 
 Delivery 2 (next) designs members for these combinations and adds IS 13920 detailing.
@@ -29,25 +31,105 @@ AH_MIN = {"II": 0.007, "III": 0.011, "IV": 0.016, "V": 0.024}
 
 
 def sa_g(T: float, soil: str) -> float:
-    """Design acceleration coefficient, IS 1893:2016 Cl. 6.4.2 (equivalent static method)."""
+    """Design acceleration coefficient, IS 1893:2016 Cl. 6.4.2(a) — equivalent static method.
+
+    The (1 + 15T) rise below 0.1 s belongs to the response spectrum method (6.4.2 b) only;
+    for the equivalent static method Sa/g = 2.5 from T = 0 up to the corner period.
+    """
     s = soil.split(" ")[0]
-    plateau_end, k = {"I": (0.40, 1.00), "II": (0.55, 1.36), "III": (0.67, 1.67)}[s]
-    if T < 0.10:
-        return 1 + 15 * T
+    plateau_end, k, tail = {"I": (0.40, 1.00, 0.25), "II": (0.55, 1.36, 0.34), "III": (0.67, 1.67, 0.42)}[s]
     if T <= plateau_end:
         return 2.5
-    return min(k / T, 2.5)
+    if T <= 4.0:
+        return k / T
+    return tail
 
 
 def r_factor(b: Building):
     ft = b.frame_type
     if ft == "Auto":
         ft = "OMRF" if b.seismic_zone == "II" else "SMRF"
+    if ft == "OMRF" and b.seismic_zone != "II":
+        # IS 1893:2016 Table 9 Note 1: RC structures in zones III–V shall be ductile — OMRF not allowed
+        ft = "SMRF"
     return (3.0 if ft == "OMRF" else 5.0), ft
 
 
-def combinations():
+# ------------------------------------------------------------------ wind (IS 875 Part 3 : 2015)
+K2 = {1: [(10, 1.05), (15, 1.09), (20, 1.12), (30, 1.15)],
+      2: [(10, 1.00), (15, 1.05), (20, 1.07), (30, 1.12)],
+      3: [(10, 0.91), (15, 0.97), (20, 1.01), (30, 1.06)],
+      4: [(10, 0.80), (15, 0.80), (20, 0.80), (30, 0.97)]}
+
+
+def k2_factor(z: float, cat: int) -> float:
+    """Terrain and height multiplier, Table 2 (constant below 10 m, linear in between)."""
+    pts = K2[int(cat)]
+    return float(np.interp(max(z, 10.0), [p[0] for p in pts], [p[1] for p in pts]))
+
+
+def cp_net(h: float, w: float, l: float, wind_on_long_face: bool) -> float:
+    """Windward minus leeward external pressure coefficient, Table 5 (walls of rectangular clad buildings)."""
+    r = h / w
+    plan = l / w
+    if r <= 0.5:
+        rows = ((0.9, 0.9), (0.95, 0.8))
+    elif r <= 1.5:
+        rows = ((0.95, 0.95), (1.0, 0.8))
+    else:
+        rows = ((1.05, 1.05), (1.1, 0.9))
+    short, long_ = rows[0] if plan <= 1.5 else rows[1]
+    return long_ if wind_on_long_face else short
+
+
+def ka_factor(area: float) -> float:
+    """Area averaging factor, Table 4."""
+    return float(np.interp(area, [10, 25, 100], [1.0, 0.9, 0.8]))
+
+
+def wind_forces(b: Building, zs: list, z_gl: float) -> dict:
+    """Storey wind forces (kN) for wind along X and along Y, IS 875 (Part 3):2015 Cl. 6–7."""
+    nlev = len(zs)
+    h_bld = zs[-1] - z_gl + b.parapet_h
+    out = {"steps": []}
+    Kd = 0.9                                   # buildings (7.2.1)
+    bay = min(b.x_spans + b.y_spans)
+    for d, face, depth in (("X", b.Ly, b.Lx), ("Y", b.Lx, b.Ly)):
+        w, l = min(b.Lx, b.Ly), max(b.Lx, b.Ly)
+        on_long = face >= depth
+        cp = cp_net(h_bld, w, l, on_long)
+        F = np.zeros(nlev)
+        rows = []
+        for k in range(1, nlev):
+            z = zs[k] - z_gl
+            lo = (zs[k - 1] + zs[k]) / 2 - z_gl if k > 1 else 0.0
+            hi = (zs[k] + zs[k + 1]) / 2 - z_gl if k + 1 < nlev else z + b.parapet_h
+            trib = max(hi - max(lo, 0.0), 0.0)
+            Ka = ka_factor(bay * (zs[k] - zs[k - 1]))
+            Vz = b.wind_speed * 1.0 * k2_factor(hi, b.terrain_cat) * b.wind_k3 * b.wind_k4
+            pz = 0.6 * Vz ** 2 / 1000
+            pd = max(Kd * Ka * pz, 0.7 * pz)
+            F[k] = pd * cp * face * trib
+            rows.append(f"{k}: z ≤ {hi:.1f} m, Vz = {Vz:.1f} m/s, pd = {pd:.2f} kN/m², F = {F[k]:.1f} kN")
+        out[d] = F
+        out["steps"].append(f"Wind along {d} (face {face:.1f} m, Cp,net = {cp:.2f} from Table 5): "
+                            + "; ".join(rows) + f" → **base shear {F.sum():.1f} kN**")
+    out["steps"].insert(0, f"Wind (IS 875-3:2015): Vb = {b.wind_speed:.0f} m/s, k1 = 1.0 (50 yr), terrain category "
+                           f"{b.terrain_cat} (k2 Table 2), k3 = {b.wind_k3}, k4 = {b.wind_k4}, Kd = 0.9, Ka (Table 4); "
+                           "pz = 0.6 Vz², pd = Kd·Ka·pz ≥ 0.7 pz; building height incl. parapet "
+                           f"{h_bld:.1f} m")
+    return out
+
+
+def combinations(wind: bool = False):
     combos = [("1.5(DL+LL)", {"DL": 1.5, "LL": 1.5})]
+    if wind:   # IS 875 (Part 5) / IS 456 Table 18 — wind and earthquake are not taken together
+        for d in ("X", "Y"):
+            for s, sg in (("+", 1), ("−", -1)):
+                q = f"WL{d}"
+                combos.append((f"1.2(DL+LL{s}WL{d})", {"DL": 1.2, "LL": 1.2, q: 1.2 * sg}))
+                combos.append((f"1.5(DL{s}WL{d})", {"DL": 1.5, q: 1.5 * sg}))
+                combos.append((f"0.9DL{s}1.5WL{d}", {"DL": 0.9, q: 1.5 * sg}))
     for d in ("X", "Y"):
         for ecc in ("+e", "−e"):
             q = f"EQ{d}{ecc}"
@@ -177,6 +259,27 @@ def analyse(b: Building, res: dict, check_members: bool = True, extra: dict | No
                     for nd, a_ in zip(rn, arm):
                         F[6 * nd + 2] += -Mo * a_ / (arm ** 2).sum()
             cases[f"EQ{d}{tag}"] = (None, F, master)
+    wind = None
+    if getattr(b, "wind_on", False):
+        from .frame3d import FOOTING_D_ASSUMED
+        wind = wind_forces(b, list(zs), b.footing_depth - FOOTING_D_ASSUMED)
+        steps += wind["steps"]
+        for d in ("X", "Y"):
+            F = np.zeros(len(model.nodes) * 6)
+            master = {}
+            for k in range(1, nlev):
+                if k in model.diaphragm:
+                    master[("Ux" if d == "X" else "Uy", k)] = wind[d][k]
+                else:
+                    nds = [nd for nd, kk in level_of.items() if kk == k]
+                    for nd in nds:
+                        F[6 * nd + (0 if d == "X" else 1)] += wind[d][k] / len(nds)
+            cases[f"WL{d}"] = (None, F, master)
+        for d in ("X", "Y"):
+            ratio = wind[d].sum() / out_dir[d]["VB"]
+            steps.append(f"Wind base shear along {d} = {wind[d].sum():.1f} kN vs earthquake VB = "
+                         f"{out_dir[d]['VB']:.1f} kN → " + ("**wind governs**" if ratio > 1 else "earthquake governs")
+                         + " (both are checked in the load combinations)")
     U = solve_cases(model, cases)
     forces = {c: member_forces(model, U[c], cases[c][0]) for c in U}
 
@@ -208,17 +311,22 @@ def analyse(b: Building, res: dict, check_members: bool = True, extra: dict | No
             worst = None
             for c in (f"EQ{d}+e", f"EQ{d}−e"):
                 u = U[c]
-                drifts = []
+                drifts, disp = [], []
                 for (i, j, kk), nd in model.nid.items():
                     if kk == k:
                         below = model.nid[(i, j, k - 1)]
                         drifts.append(abs(u[6 * nd + comp] - u[6 * below + comp]))
+                        disp.append(abs(u[6 * nd + comp]))
                 dmax, davg = max(drifts), sum(drifts) / len(drifts)
+                # IS 1893 Amd 2, Table 5(i): total displacement, Δave = (Δmax + Δmin)/2
+                tors = max(disp) / ((max(disp) + min(disp)) / 2) if max(disp) > 0 else 1.0
                 if worst is None or dmax > worst[0]:
-                    worst = (dmax, davg)
+                    worst = (dmax, davg, tors)
+                else:
+                    worst = (worst[0], worst[1], max(worst[2], tors))
             row[f"drift_{d}"] = worst[0]
             row[f"ratio_{d}"] = worst[0] / hst
-            row[f"torsion_{d}"] = worst[0] / worst[1] if worst[1] > 0 else 1.0
+            row[f"torsion_{d}"] = worst[2]
             row[f"K_{d}"] = row[f"V{d.lower()}"] / worst[1] if worst[1] > 0 else math.inf
         storeys.append(row)
     for k, row in enumerate(storeys):
@@ -230,12 +338,12 @@ def analyse(b: Building, res: dict, check_members: bool = True, extra: dict | No
                  f"vs limit 0.004 (Cl. 7.11.1) → " + ("✅ OK" if worst_ratio <= 0.004 else "❌ exceeds — stiffen the frame"))
 
     # ---------------- member checks ----------------
-    combos = combinations()
+    combos = combinations(wind is not None)
     if not check_members:
         return {"model": model, "U": U, "forces": forces, "W": W, "Wtot": Wtot, "dir": out_dir, "Q": Q,
                 "storeys": storeys, "worst_drift": worst_ratio, "R": R, "frame_type": ft, "steps": steps,
                 "combos": combos, "equilibrium": eq, "applied_DL": applied_DL, "level_of": level_of,
-                "Qv": Qv, "Wv": Wv, "applied_LL": applied_LL}
+                "Qv": Qv, "Wv": Wv, "applied_LL": applied_LL, "wind": wind}
     col_des = {c["column"]: c for c in res["columns"]}
     beam_des = {}
     for bm in res["beams"]:
@@ -328,4 +436,4 @@ def analyse(b: Building, res: dict, check_members: bool = True, extra: dict | No
             "storeys": storeys, "worst_drift": worst_ratio, "R": R, "frame_type": ft, "steps": steps,
             "col_checks": col_rows, "beam_checks": beam_rows, "combos": combos, "equilibrium": eq,
             "applied_DL": applied_DL, "n_col_fail": n_col_fail, "n_beam_fail": n_beam_fail,
-            "n_beam_grav": n_beam_grav, "n_col_grav": n_col_grav}
+            "n_beam_grav": n_beam_grav, "n_col_grav": n_col_grav, "wind": wind}

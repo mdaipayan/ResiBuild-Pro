@@ -1,3 +1,4 @@
+from dataclasses import replace
 import streamlit as st
 
 from core.model import Building
@@ -53,8 +54,11 @@ with st.form("setup"):
         ff = l2.number_input("Floor finish (kN/m²)", 0.5, 2.5, float(b.floor_finish), 0.25)
         rf = l2.number_input("Roof finish / waterproofing (kN/m²)", 0.5, 3.0, float(b.roof_finish), 0.25)
         wall_t = l3.selectbox("Wall thickness (mm)", [115, 150, 200, 230], index=[115, 150, 200, 230].index(int(b.wall_t)))
-        wall_wt = l3.number_input("Masonry unit weight (kN/m³)", 8.0, 22.0, float(b.wall_unit_wt), 1.0,
-                                  help="Burnt clay brick ≈ 20; AAC block ≈ 8–10")
+        wall_wt = l3.number_input("Masonry unit weight (kN/m³)", 4.0, 22.0, float(b.wall_unit_wt), 0.25,
+                                  help="IS 875-1:2026 (without plaster): burnt clay brick 19.25, solid concrete "
+                                       "block 18.15, hollow block 12–15.4, AAC block 9.1–11.1")
+        plas = l3.number_input("Plaster on each face (mm)", 0.0, 25.0, float(b.plaster_mm), 1.0,
+                               help="Cement plaster 20.4 kN/m³ (IS 875-1:2026), added to both faces of every wall")
         w1, w2, w3 = st.columns(3)
         iwf = w1.slider("Internal beams carrying walls", 0.0, 1.0, float(b.internal_wall_fraction), 0.05)
         opf = w2.slider("Openings (doors + windows) in walls", 0.0, 0.5, float(b.opening_fraction), 0.05)
@@ -87,12 +91,13 @@ with st.form("setup"):
 
 if ok:
     try:
-        st.session_state.building = Building(
+        st.session_state.building = replace(
+            b,
             name=name, location=location, x_spans=parse_spans(xs), y_spans=parse_spans(ys),
             n_storeys=n_storeys, floor_height=fh, plinth_height=ph, footing_depth=fd,
             fck=float(fck), fy=float(fy), slab_t=float(slab_t), beam_b=float(beam_b), beam_D=float(beam_D),
             col_b=float(col_b), col_D=float(col_D), ll_floor=ll_floor, ll_roof=ll_roof, floor_finish=ff,
-            roof_finish=rf, wall_t=float(wall_t), wall_unit_wt=wall_wt, parapet_h=par,
+            roof_finish=rf, wall_t=float(wall_t), wall_unit_wt=wall_wt, plaster_mm=plas, parapet_h=par,
             internal_wall_fraction=iwf, opening_fraction=opf, sbc=sbc, seismic_zone=zone,
             boundary_left=bl_, boundary_right=br_, boundary_bottom=bb_, boundary_top=bt_,
             boundary_gap=gap, boundary_footing=pref, min_footing_gap=mgap, dummy_offset=dof,

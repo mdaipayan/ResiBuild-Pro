@@ -191,7 +191,8 @@ def test_vibration_assessment_runs():
 # ---------------- 3D frame & IS 1893 ----------------
 def test_sa_g_and_period():
     from core.seismic import sa_g
-    assert sa_g(0.05, "II (medium)") == 1 + 15 * 0.05
+    assert sa_g(0.05, "II (medium)") == 2.5          # equivalent static: no (1+15T) ramp (Cl. 6.4.2 a)
+    assert math.isclose(sa_g(5.0, "I (rock/hard)"), 0.25)
     assert sa_g(0.3, "II (medium)") == 2.5
     assert math.isclose(sa_g(1.0, "II (medium)"), 1.36)
     assert math.isclose(sa_g(1.0, "III (soft)"), 1.67)
@@ -655,3 +656,40 @@ def test_footing_detailing_and_estimate_link():
     assert q["steel_source"] == "bbs"
     assert abs(q["steel_breakup"]["Beams"] - by["Beams"] * 1.03) < 1e-6
     assert q["steel_kg"] < q["steel_thumb_kg"] * 1.3
+
+
+# ---------------- IS 1893 Amd 2, IS 875 Parts 1 and 3 ----------------
+def test_omrf_not_allowed_in_zone_iii():
+    from dataclasses import replace
+    from core.seismic import r_factor
+    assert r_factor(replace(Building(), seismic_zone="III", frame_type="OMRF")) == (5.0, "SMRF")
+    assert r_factor(replace(Building(), seismic_zone="II", frame_type="OMRF")) == (3.0, "OMRF")
+
+
+def test_wind_is875_part3():
+    from core.seismic import cp_net, k2_factor, ka_factor, wind_forces
+    assert k2_factor(6, 2) == 1.00 and k2_factor(10, 3) == 0.91 and math.isclose(k2_factor(12.5, 1), 1.07)
+    assert ka_factor(10) == 1.0 and ka_factor(25) == 0.9 and ka_factor(100) == 0.8
+    assert cp_net(7, 10, 12, True) == 0.95 and cp_net(4, 10, 20, True) == 0.8   # Table 5
+    b = Building()
+    zs = [0.0, 1.8, 4.8, 7.8]
+    w = wind_forces(b, zs, 1.2)
+    # hand check of the roof level: tributary from mid-storey to top of parapet
+    hi = 7.8 - 1.2 + b.parapet_h
+    trib = hi - ((4.8 + 7.8) / 2 - 1.2)
+    Vz = 44 * 0.91                                      # terrain 3, below 10 m
+    pz = 0.6 * Vz ** 2 / 1000
+    Ka = ka_factor(min(b.x_spans + b.y_spans) * 3.0)
+    pd = max(0.9 * Ka * pz, 0.7 * pz)
+    Lx, Ly = b.Lx, b.Ly
+    cp = cp_net(hi, min(Lx, Ly), max(Lx, Ly), Ly >= Lx)
+    assert math.isclose(w["X"][3], pd * cp * Ly * trib, rel_tol=1e-9)
+    res = run_all(b)
+    assert res["basis"] == "frame"
+
+
+def test_wall_load_is875_part1_2026():
+    from core.loads import wall_load
+    b = Building()
+    # 230 mm brick (19.25 kN/m³) + 2 × 12 mm plaster (20.4 kN/m³), 3 m high
+    assert math.isclose(wall_load(b, 3.0), 3.0 * (0.23 * 19.25 + 2 * 0.012 * 20.4))
