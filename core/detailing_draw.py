@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 
 import matplotlib
 
@@ -45,7 +46,8 @@ def beam_elevation(det: dict) -> bytes:
             ax.plot([x, x], [cov, H - cov], color=COL["link"], lw=0.5, zorder=2)
             x += s
         mid = (d["x0"] + d["x1"]) / 2
-        ax.text(mid, -0.18 * H, f"{b.mark}: {b.phi}φ links\n{b.remark}", ha="center", va="top", fontsize=6.5,
+        cap = re.sub(r"\s*\(2d = \d+\)", "", b.remark).replace(", first link", "\nfirst link").replace(", ", "\n")
+        ax.text(mid, -0.18 * H, f"{b.mark}: {b.phi}φ links\n{cap}", ha="center", va="top", fontsize=6.5,
                 color="#424242")
     # longitudinal bars — offset per bar so laps and extras are visible
     lvl = {"top": 0, "bot": 0}
