@@ -793,6 +793,7 @@ def detail_columns(b, res: dict, ductile: bool) -> dict:
 def detail_footings(b, res: dict) -> dict:
     rows: list[Bar] = []
     notes = []
+    types = []
     cf = b.clear_cover_footing
     groups = {}
     for f in res["footings"]:
@@ -822,12 +823,90 @@ def detail_footings(b, res: dict) -> dict:
             layer = "bottom layer" if dirn == "L" else "second layer"
             rows.append(Bar(mem, f"FT{gi}-{1 if dirn == 'L' else 2}", f"Mat along {dirn} ({layer})", phi, shape,
                             dims, n, len(fs), rmk, kind="footing"))
-    others = [f for f in res["footings"] if f.get("type") not in ("Isolated",) and f.get("steel_kg")]
-    lump = sum(f.get("steel_kg", 0) + sum(st.get("steel_kg", 0) for st in (f.get("straps") or [])) for f in others)
-    if others:
-        notes.append(f"{len(others)} combined / strap / special footing(s) ({', '.join(f['id'] for f in others)}) "
-                     f"are not scheduled bar-by-bar yet — {lump:.0f} kg taken from the footing design.")
-    return {"bars": rows, "notes": notes, "lump_kg": lump}
+        types.append({"name": mem, "tag": f"FT{gi}", "ids": [f["id"] for f in fs], "L": Lm, "B": Bm, "D": D,
+                      "phi": phi, "s": s, "col": (bc, Dc), "column": fs[0]["column"],
+                      "bars": [r_ for r_ in rows if r_.member == mem], "kind": "isolated"})
+
+    # ---- combined and strap footings, bar by bar from their design strings
+    lump = 0.0
+    k = 0
+    for f in res["footings"]:
+        ftyp = f.get("type", "")
+        if ftyp == "Isolated" or not f.get("polygon"):
+            continue
+        xs = [p_[0] for p_ in f["polygon"]]
+        ys = [p_[1] for p_ in f["polygon"]]
+        Lx, Ly = (max(xs) - min(xs)) * 1000, (max(ys) - min(ys)) * 1000
+        D = float(f.get("D", 450))
+        mem = f"{ftyp.split(' ')[0]} footing {f['id']}"
+        before = len(rows)
+        k += 1
+        tag = f"SF{k}"
+        cnt = iter(range(1, 20))
+        txt = str(f.get("bars", ""))
+        if ftyp.startswith("Combined"):
+            m_top = re.search(r"Top (\d+)φ@(\d+)", txt)
+            m_bot = re.search(r"bottom (\d+)φ@(\d+)", txt)
+            m_bands = re.findall(r"(\d+)φ@(\d+)", txt.split("bands")[-1]) if "bands" in txt else []
+            long_x = Lx >= Ly
+            Lg, Bg = (Lx, Ly) if long_x else (Ly, Lx)
+            for lab, m_ in (("Top longitudinal (between columns)", m_top), ("Bottom longitudinal", m_bot)):
+                if m_:
+                    ph_, sp_ = int(m_.group(1)), int(m_.group(2))
+                    rows.append(Bar(mem, f"{tag}-{next(cnt)}", lab, ph_, "A", {"A": Lg - 2 * cf},
+                                    math.floor((Bg - 2 * cf) / sp_) + 1, 1, f"@ {sp_} c/c, full length", kind="footing"))
+            if m_bands:
+                ph_, sp_ = max((int(a_), int(b_)) for a_, b_ in m_bands)
+                sp_ = min(int(b_) for _, b_ in m_bands)
+                rows.append(Bar(mem, f"{tag}-{next(cnt)}", "Bottom transverse (column bands, used full length)", ph_,
+                                "A", {"A": Bg - 2 * cf}, math.floor((Lg - 2 * cf) / sp_) + 1, 1,
+                                f"@ {sp_} c/c — band spacing used over the whole length (simple, slightly conservative)",
+                                kind="footing"))
+        elif ftyp.startswith("Strap"):
+            m_main = re.search(r"(\d+)φ@(\d+) main", txt)
+            m_oth = re.search(r"(\d+)φ@(\d+) other", txt)
+            sts = f.get("straps") or []
+            two = len(sts) > 1
+            dir0 = sts[0]["dir"] if sts else "X"
+            for lab, m_, across_x in (("Main (across the strap)", m_main, dir0 == "Y"),
+                                      ("Other way", m_oth, dir0 == "X")):
+                if not m_:
+                    continue
+                ph_, sp_ = int(m_.group(1)), int(m_.group(2))
+                run = Lx if across_x else Ly
+                width = Ly if across_x else Lx
+                rows.append(Bar(mem, f"{tag}-{next(cnt)}", f"Footing slab: {lab}" + (" (both ways main)" if two else ""),
+                                ph_, "A", {"A": run - 2 * cf}, math.floor((width - 2 * cf) / sp_) + 1, 1,
+                                f"@ {sp_} c/c, bottom", kind="footing"))
+            for st_ in sts:
+                Lsb = math.hypot(st_["to"][0] - st_["from"][0], st_["to"][1] - st_["from"][1]) * 1000
+                mm_ = re.match(r"(\d+)-(\d+)φ", st_["bars"])
+                n_m, ph_m = (int(mm_.group(1)), int(mm_.group(2))) if mm_ else (3, 16)
+                Ld_m = code.dev_length(ph_m, b.fy, b.fck)
+                line_ = next((x for x in f.get("steps", []) if f"Strap beam {st_['dir']}" in x), "")
+                face = "bottom" if "sagging → main bars at bottom" in line_ else "top"
+                st_["main_face"] = face
+                rows.append(Bar(mem, f"{tag}-{next(cnt)}", f"Strap beam {st_['dir']}: main bars ({face})", ph_m, "A",
+                                {"A": Lsb + 2 * Ld_m}, n_m, 1, f"at the {face}; Ld beyond both column centres",
+                                kind="footing"))
+                rows.append(Bar(mem, f"{tag}-{next(cnt)}", f"Strap beam {st_['dir']}: other face", 12, "A",
+                                {"A": Lsb + 2 * code.dev_length(12, b.fy, b.fck)}, 2, 1, "2-12φ", kind="footing"))
+                ms = re.search(r"(\d+)φ@(\d+)", st_.get("stirrups", "2L-10φ@150"))
+                ph_s, sv_ = (int(ms.group(1)), int(ms.group(2))) if ms else (10, 150)
+                rows.append(Bar(mem, f"{tag}-{next(cnt)}", f"Strap beam {st_['dir']}: links", ph_s, "LINK",
+                                {"A": st_["b"] - 2 * 40, "B": st_["D"] - 2 * 40},
+                                math.floor(Lsb / sv_) + 1, 1, f"2-legged @ {sv_} c/c", kind="footing"))
+        if len(rows) == before:          # dummy column etc.: keep weight from design
+            lump += f.get("steel_kg", 0) + sum(st_.get("steel_kg", 0) for st_ in (f.get("straps") or []))
+            notes.append(f"{f['id']} ({ftyp}) is not scheduled bar by bar — {f.get('steel_kg', 0):.0f} kg from "
+                         "the footing design.")
+        else:
+            types.append({"name": mem, "tag": tag, "ids": [f["id"]], "L": Lx, "B": Ly, "D": D, "kind": "special",
+                          "polygon": f["polygon"], "straps": f.get("straps") or [], "ftype": ftyp,
+                          "bars": rows[before:], "columns": f.get("columns", []),
+                          "col_xy": [(c_["x"], c_["y"], c_.get("size") or (b.col_b, b.col_D))
+                                     for c_ in res["columns"] if c_["column"] in (f.get("columns") or [])]})
+    return {"bars": rows, "notes": notes, "lump_kg": lump, "types": types}
 
 
 # ------------------------------------------------------------------ cantilever slabs

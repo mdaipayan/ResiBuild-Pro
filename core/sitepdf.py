@@ -193,16 +193,13 @@ def build(b, res: dict, ductile: bool, client: str = "", drawing_no: str = "S", 
         y = y - 8 * MM - th - 8 * MM
         cv.setFont(FB, 10)
         cv.drawString(x, y, "FOOTING SCHEDULE")
-        rows = [["Type", "Footings", "L × B × D (m)", "Mat (bottom, along L / along B)"]]
+        rows = [["Type", "Footings", "Size (m)", "Bars"]]
         fsz = {f["id"]: f for f in res["footings"]}
-        groups = {}
-        for z in det["footings"]["bars"]:
-            groups.setdefault(z.member, []).append(z)
-        for mem, zs in groups.items():
-            ids = mem.split("(")[1].rstrip(")")
-            f0 = fsz.get(ids.split(", ")[0], {})
-            rows.append([mem.split()[2], Paragraph(ids, ParagraphStyle("c", fontName=F, fontSize=6.5)),
-                         f0.get("size", ""), " / ".join(f"{z.phi}φ {z.remark.split(',')[0]} ({z.shape})" for z in zs)])
+        stp = ParagraphStyle("c", fontName=F, fontSize=6.3, leading=7.2)
+        for t in det["footings"].get("types", []):
+            f0 = fsz.get(t["ids"][0], {})
+            bar_txt = "; ".join(f"{z.mark} {z.n_per}-{z.phi}φ {z.position.split('(')[0].strip()}" for z in t["bars"][:6])
+            rows.append([t["tag"], Paragraph(", ".join(t["ids"]), stp), f0.get("size", ""), Paragraph(bar_txt, stp)])
         th = table(rows, x, y - 3 * MM, [12 * MM, 40 * MM, 32 * MM, 82 * MM])
         if det["footings"]["notes"]:
             cv.setFont(F, 7)
@@ -261,6 +258,19 @@ def build(b, res: dict, ductile: bool, client: str = "", drawing_no: str = "S", 
                 for j, ln in enumerate(lines[:12]):
                     cv.drawString(xb + 2 * MM, area_y + area_h * 0.23 - j * 3.6 * MM, ln[:62])
         sheets.append((f"Columns ({k // 3 + 1})", p_cols))
+
+    # ---------------- footing details, 2 per sheet
+    ctmap = {n: ct for ct in det["columns"]["types"] for n in ct["names"]}
+    fts = det["footings"].get("types", [])
+    for k in range(0, len(fts), 2):
+        chunk = fts[k:k + 2]
+
+        def p_ftg(chunk=chunk):
+            h = area_h / 2
+            for i, ft in enumerate(chunk):
+                png = dd.footing_detail(ft, b, ctmap.get(ft.get("column")))
+                image(png, area_x, area_y + area_h - (i + 1) * h, area_w, h)
+        sheets.append((f"Footing details ({k // 2 + 1})", p_ftg))
 
     # ---------------- BBS tables
     allb = dt.all_bars(det)

@@ -799,3 +799,23 @@ def test_site_drawing_set_pdf():
         assert s in text, s
     w, h = doc[0].rect.width, doc[0].rect.height
     assert abs(w / 2.83465 - 420) < 1 and abs(h / 2.83465 - 297) < 1          # A3 landscape
+
+
+def test_special_footings_scheduled():
+    from dataclasses import replace
+    from core import detailing as dt
+    from core.detailing_draw import footing_detail
+    for pref in ("Strap footing", "Combined footing"):
+        b = replace(Building(), boundary_left=True, boundary_bottom=True, boundary_gap=0.0, boundary_footing=pref)
+        res = run_all(b)
+        ft = dt.detail_footings(b, res)
+        special = [f for f in res["footings"] if f["type"] != "Isolated"]
+        assert special
+        ids = {i for t in ft["types"] for i in t["ids"]}
+        assert all(f["id"] in ids for f in special if not f["type"].startswith("Dummy"))
+        assert ft["lump_kg"] == 0
+        for t in ft["types"]:
+            assert footing_detail(t, b)[:4] == b"\x89PNG"
+        straps = [t for t in ft["types"] if t["kind"] == "special" and t.get("straps")]
+        if pref == "Strap footing":
+            assert straps and any("Strap beam" in z.position and z.shape == "LINK" for t in straps for z in t["bars"])

@@ -5,6 +5,7 @@ import io
 import re
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -317,11 +318,7 @@ def layout_plan(b, res: dict, det: dict) -> bytes:
         tag = ct["name"].split()[2]
         for n in ct["names"]:
             col_type[n] = tag
-    ftg_type = {}
-    for x in det["footings"]["bars"]:
-        tag = x.member.split()[2]
-        for fid in x.member.split("(")[1].rstrip(")").split(", "):
-            ftg_type[fid] = tag
+    ftg_type = {fid: t["tag"] for t in det["footings"].get("types", []) for fid in t["ids"]}
     palette = ["#1565C0", "#C62828", "#2E7D32", "#EF6C00", "#6A1B9A", "#00838F", "#AD1457", "#4E342E"]
     types = sorted(set(col_type.values()))
     for x in Xg:
@@ -349,6 +346,17 @@ def layout_plan(b, res: dict, det: dict) -> bytes:
         ax.plot(xs, ys, color="#8D6E63", lw=1.0, ls="--")
         tag = ftg_type.get(f["id"], f["id"])
         ax.text(min(xs) + 0.05, min(ys) + 0.05, tag, fontsize=7, color="#6D4C41", va="bottom")
+        for st_ in f.get("straps") or []:
+            (x0, y0), (x1, y1) = st_["from"], st_["to"]
+            w = st_["b"] / 1000
+            if abs(x1 - x0) >= abs(y1 - y0):
+                ax.add_patch(Rectangle((min(x0, x1), y0 - w / 2), abs(x1 - x0), w, fc="#FFE0B2", ec="#EF6C00",
+                                       lw=0.8, alpha=0.9, zorder=1.5))
+            else:
+                ax.add_patch(Rectangle((x0 - w / 2, min(y0, y1)), w, abs(y1 - y0), fc="#FFE0B2", ec="#EF6C00",
+                                       lw=0.8, alpha=0.9, zorder=1.5))
+            ax.text((x0 + x1) / 2, (y0 + y1) / 2 + 0.12, f"strap {st_['b']:.0f}×{st_['D']:.0f}", fontsize=6,
+                    color="#E65100", ha="center", rotation=0 if abs(x1 - x0) >= abs(y1 - y0) else 90)
     for c in res["columns"]:
         cb, cD = (c.get("size") or (b.col_b, b.col_D))
         tag = col_type.get(c["column"], "?")
@@ -360,5 +368,156 @@ def layout_plan(b, res: dict, det: dict) -> bytes:
     ax.set_ylim(-1.6, H + 1.6)
     ax.set_aspect("equal")
     ax.axis("off")
-    ax.set_title("Column and footing layout (grid dimensions in mm, centre to centre)", fontsize=10, loc="left")
+    ax.set_title("Column and footing layout (grid dimensions in mm, centre to centre; strap beams orange)",
+                 fontsize=10, loc="left")
+    return _png(fig)
+
+
+def footing_detail(ft: dict, b, ct: dict | None = None) -> bytes:
+    """Plan + section of a footing type (isolated), or plan of a combined / strap footing."""
+    cf = b.clear_cover_footing
+    if ft["kind"] == "isolated":
+        L, B, D = ft["L"], ft["B"], ft["D"]
+        bc, Dc = ft["col"]
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4.6), gridspec_kw={"width_ratios": [1, 1.25]})
+        # ---- plan
+        a1.add_patch(Rectangle((-L / 2 - 100, -B / 2 - 100), L + 200, B + 200, fc="#EFEBE9", ec="#8D6E63",
+                               lw=0.8, ls="--"))
+        a1.add_patch(Rectangle((-L / 2, -B / 2), L, B, fc=COL["conc"], ec="k", lw=1.2))
+        bars = ft["bars"]
+        bl = next((x for x in bars if "along L" in x.position), None)
+        bb = next((x for x in bars if "along B" in x.position), None)
+        if bl:
+            n = bl.n_per
+            for k in range(n):
+                y = -B / 2 + cf + (B - 2 * cf) * k / max(n - 1, 1)
+                a1.plot([-L / 2 + cf, L / 2 - cf], [y, y], color=COL["bot"], lw=1.1)
+        if bb:
+            n = bb.n_per
+            for k in range(n):
+                x = -L / 2 + cf + (L - 2 * cf) * k / max(n - 1, 1)
+                a1.plot([x, x], [-B / 2 + cf, B / 2 - cf], color=COL["bot_x"], lw=1.1)
+        a1.add_patch(Rectangle((-Dc / 2, -bc / 2), Dc, bc, fc=COL["col"], ec="k", lw=1, zorder=3))
+        a1.annotate("", (-L / 2, -B / 2 - 260), (L / 2, -B / 2 - 260), arrowprops=dict(arrowstyle="<->", lw=0.7))
+        a1.text(0, -B / 2 - 300, f"L = {L:.0f}", ha="center", va="top", fontsize=8)
+        a1.annotate("", (L / 2 + 260, -B / 2), (L / 2 + 260, B / 2), arrowprops=dict(arrowstyle="<->", lw=0.7))
+        a1.text(L / 2 + 300, 0, f"B = {B:.0f}", ha="left", va="center", fontsize=8, rotation=90)
+        if bl:
+            a1.text(-L / 2, B / 2 + 140, f"{bl.mark}: {bl.n_per}-{bl.phi}φ along L (bottom)", color=COL["bot"], fontsize=7.5)
+        if bb:
+            a1.text(-L / 2, B / 2 + 300, f"{bb.mark}: {bb.n_per}-{bb.phi}φ along B (on top of {bl.mark if bl else ''})",
+                    color=COL["bot_x"], fontsize=7.5)
+        a1.set_xlim(-L / 2 - 400, L / 2 + 600)
+        a1.set_ylim(-B / 2 - 500, B / 2 + 500)
+        a1.set_aspect("equal")
+        a1.axis("off")
+        a1.set_title("Plan (PCC bed dashed, 100 mm wider all round)", fontsize=8.5)
+        # ---- section along L
+        zf = -b.footing_depth * 1000
+        a2.add_patch(Rectangle((-L / 2 - 100, zf - 100), L + 200, 100, fc="#D7CCC8", ec="#8D6E63", lw=0.8))
+        a2.text(L / 2 + 120, zf - 50, "PCC M10, 100", fontsize=7, va="center", color="#6D4C41")
+        a2.add_patch(Rectangle((-L / 2, zf), L, D, fc=COL["conc"], ec="k", lw=1.2))
+        top_col = b.plinth_height * 1000 + 300
+        a2.add_patch(Rectangle((-Dc / 2, zf + D), Dc, top_col - zf - D, fc=COL["conc"], ec="k", lw=1.0))
+        a2.axhline(0, color="#8D6E63", ls="--", lw=0.8)
+        a2.text(-L / 2 - 80, 30, "GL ±0.00", fontsize=7, color="#6D4C41", ha="right")
+        a2.text(-L / 2 - 80, zf, f"{zf / 1000:+.2f}", fontsize=7, ha="right", va="center")
+        a2.text(-L / 2 - 80, zf + D, f"{(zf + D) / 1000:+.2f}", fontsize=7, ha="right", va="center")
+        yb = zf + cf + (bl.phi if bl else 12) / 2
+        if bl:
+            xs_ = [-L / 2 + cf, L / 2 - cf]
+            if bl.shape == "U":
+                leg = bl.dims["B"]
+                a2.plot([xs_[0], xs_[0], xs_[1], xs_[1]], [yb + leg, yb, yb, yb + leg], color=COL["bot"], lw=2)
+            else:
+                a2.plot(xs_, [yb, yb], color=COL["bot"], lw=2)
+            n_b = bb.n_per if bb else 0
+            for k in range(min(n_b, 14)):
+                x = -L / 2 + cf + (L - 2 * cf) * k / max(n_b - 1, 1)
+                a2.add_patch(Circle((x, yb + (bl.phi + bb.phi) / 2), bb.phi / 2 * 2.2, fc=COL["bot_x"], ec="none"))
+        if ct:
+            foot = ct["foot"]
+            zb = zf + cf + 2 * 12 + 12
+            for xc in (-Dc / 2 + ct["cover"] + 10, Dc / 2 - ct["cover"] - 10):
+                sgn = -1 if xc < 0 else 1
+                a2.plot([xc, xc], [zb, top_col], color=COL["top"], lw=2)
+                a2.plot([xc, xc + sgn * foot], [zb, zb], color=COL["top"], lw=2)
+            # ties inside the footing (at least 3) and above
+            for z in np.linspace(zf + D - 75, zf + cf + 100, 3):
+                a2.plot([-Dc / 2 + ct["cover"], Dc / 2 - ct["cover"]], [z, z], color=COL["link"], lw=1)
+            a2.text(Dc / 2 + 60, top_col - 150, f"{ct['n']}-{ct['phi']}φ starters,\nL-leg {foot:.0f} on the mat",
+                    fontsize=7, color=COL["top"])
+        a2.annotate("", (L / 2 + 60, zf), (L / 2 + 60, zf + D), arrowprops=dict(arrowstyle="<->", lw=0.7))
+        a2.text(L / 2 + 100, zf + D / 2, f"D = {D:.0f}", fontsize=8, va="center")
+        a2.text(0, zf + cf / 2, f"cover {cf:.0f}", fontsize=6.5, ha="center", va="center", color="#616161")
+        a2.set_xlim(-L / 2 - 500, L / 2 + 900)
+        a2.set_ylim(zf - 300, top_col + 200)
+        a2.set_aspect("equal")
+        a2.axis("off")
+        a2.set_title("Section along L (3 column ties inside the footing)", fontsize=8.5)
+        fig.suptitle(f"{ft['name']} — {L:.0f} × {B:.0f} × {D:.0f} mm", fontsize=10, x=0.02, ha="left")
+        return _png(fig)
+    # ---- combined / strap: plan from polygon (left) and bar list (right)
+    poly = ft["polygon"]
+    xs = [p_[0] * 1000 for p_ in poly]
+    ys = [p_[1] * 1000 for p_ in poly]
+    fig, (ax, at) = plt.subplots(1, 2, figsize=(11, 4.6), gridspec_kw={"width_ratios": [1.2, 1]})
+    ax.add_patch(plt.Polygon(list(zip(xs, ys)), fc=COL["conc"], ec="k", lw=1.2))
+    # bar lines inside the footing outline (every second bar for clarity)
+    x0b, x1b, y0b, y1b = min(xs) + cf, max(xs) - cf, min(ys) + cf, max(ys) - cf
+    for z in ft["bars"]:
+        if z.shape not in ("A", "U") or "Strap beam" in z.position:
+            continue
+        along_x = abs(z.dims["A"] - (x1b - x0b)) < abs(z.dims["A"] - (y1b - y0b))
+        colr = COL["top"] if "Top" in z.position else (COL["bot"] if along_x else COL["bot_x"])
+        n = z.n_per
+        for k in range(0, n, 2):
+            if along_x:
+                y = y0b + (y1b - y0b) * k / max(n - 1, 1) + (45 if "Top" in z.position else 0)
+                ax.plot([x0b, x1b], [y, y], color=colr, lw=0.9 if "Top" in z.position else 0.8,
+                        ls="--" if "Top" in z.position else "-", zorder=2 if "Top" in z.position else 1)
+            else:
+                x = x0b + (x1b - x0b) * k / max(n - 1, 1)
+                ax.plot([x, x], [y0b, y1b], color=colr, lw=0.8)
+    pts = []
+    for (cx_, cy_, sz) in ft.get("col_xy", []):
+        cb_, cD_ = sz
+        ax.add_patch(Rectangle((cx_ * 1000 - cD_ / 2, cy_ * 1000 - cb_ / 2), cD_, cb_, fc=COL["col"], ec="k",
+                               lw=0.8, zorder=4))
+        pts.append((cx_ * 1000, cy_ * 1000))
+    for st_ in ft.get("straps", []):
+        (x0, y0), (x1, y1) = st_["from"], st_["to"]
+        x0, y0, x1, y1 = x0 * 1000, y0 * 1000, x1 * 1000, y1 * 1000
+        pts += [(x0, y0), (x1, y1)]
+        w = st_["b"]
+        horiz = abs(x1 - x0) > abs(y1 - y0)
+        if horiz:
+            ax.add_patch(Rectangle((min(x0, x1), y0 - w / 2), abs(x1 - x0), w, fc="#FFE0B2", ec="#EF6C00", lw=1))
+        else:
+            ax.add_patch(Rectangle((x0 - w / 2, min(y0, y1)), w, abs(y1 - y0), fc="#FFE0B2", ec="#EF6C00", lw=1))
+        ax.text((x0 + x1) / 2, (y0 + y1) / 2, f"strap {st_['dir']}", fontsize=7, ha="center", va="center",
+                color="#E65100", rotation=0 if horiz else 90)
+        for (px, py) in ((x0, y0), (x1, y1)):
+            ax.add_patch(Rectangle((px - 115, py - 115), 230, 230, fc=COL["col"], ec="k", lw=0.8, zorder=3))
+    allx = xs + [p_[0] for p_ in pts]
+    ally = ys + [p_[1] for p_ in pts]
+    ax.set_xlim(min(allx) - 500, max(allx) + 500)
+    ax.set_ylim(min(ally) - 500, max(ally) + 500)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title("Plan: bottom bars solid (blue along X, green along Y), top bars red dashed; "
+                 "every 2nd bar drawn", fontsize=8)
+    at.axis("off")
+    lines = [f"{ft['ftype']}, D = {ft['D']:.0f} mm, columns {', '.join(ft.get('columns', []))}", ""]
+    lines += [f"{z.mark}: {z.n_per}-{z.phi}φ — {z.position}" + (f" ({z.remark})" if "@" in z.remark else "")
+              for z in ft["bars"]]
+    for st_ in ft.get("straps", []):
+        lines.append(f"Strap {st_['dir']}: {st_['b']:.0f} × {st_['D']:.0f}, main {st_['bars']} at "
+                     f"{st_.get('main_face', 'top')}, links {st_['stirrups']}; keep loose fill under the strap")
+    import textwrap
+    wrapped = []
+    for ln in lines:
+        wrapped += textwrap.wrap(ln, 62) or [""]
+    at.text(0, 1, "\n".join(wrapped[:30]), fontsize=7.5, va="top", ha="left", transform=at.transAxes)
+    fig.suptitle(f"{ft['name']}", fontsize=10, x=0.02, ha="left")
     return _png(fig)

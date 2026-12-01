@@ -120,6 +120,12 @@ with t5:
 
 with t6:
     ft = det["footings"]
+    from core.detailing_draw import footing_detail
+    ctmap = {n: ct for ct in det["columns"]["types"] for n in ct["names"]}
+    if ft.get("types"):
+        sel = st.selectbox("Footing", [t["name"] for t in ft["types"]], key="dt_ftg")
+        t_ = next(t for t in ft["types"] if t["name"] == sel)
+        st.image(footing_detail(t_, b, ctmap.get(t_.get("column"))), width="stretch")
     if ft["bars"]:
         st.dataframe(pd.DataFrame([x.row() for x in ft["bars"]]), hide_index=True, width="stretch")
         st.caption("Bars along L go in the bottom layer. Ends are bent up only where the bar beyond the column "
@@ -213,8 +219,12 @@ and Ld into the floor slab; top distribution bars 8φ at 0.12 %.
 - Identical columns (same size, bars, ties and footing depth) are grouped into one column type.
 
 **Footings (IS 456 Cl. 34):** isolated footings get a two-way bottom mat (bars along L at the bottom);
-ends are bent up when the bar beyond the column face is shorter than Ld. Combined and strap footings are
-taken as a weight from the footing design for now.
+ends are bent up when the bar beyond the column face is shorter than Ld; column starters rest on the mat
+with an L-leg and 3 ties inside the footing; 100 mm PCC bed, 100 mm wider all round.
+Combined footings: top and bottom longitudinal bars full length, bottom transverse bars at the column-band
+spacing (used over the whole length — simple and slightly conservative). Strap footings: footing slab bars
+both ways, strap beam main bars on the design face with Ld beyond both column centres, 2-12φ on the other
+face, 2-legged links. Dummy-column footings are still taken as a weight from the footing design.
 
 **Limits of this version:** stairs are not scheduled (thumb rule in the estimate); combined/strap footings
 are not scheduled bar-by-bar; cranked bars are not used; slab bottom bars are not reduced in edge strips.
