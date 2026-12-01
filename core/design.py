@@ -195,11 +195,13 @@ def design_slab_panel(b: Building, i: int, j: int, roof: bool = False) -> dict:
 BEAM_BARS = [12, 16, 20, 25]
 
 
-def choose_beam_bars(Ast: float, b_w: float, cover: float, stirrup=8, min_bars=2):
+def choose_beam_bars(Ast: float, b_w: float, cover: float, stirrup=8, min_bars=2, phi_max=None):
     """Smallest single-layer bar group meeting Ast and clear spacing ≥ max(φ, 25 mm)."""
     best = None
     width = b_w - 2 * cover - 2 * stirrup
     for phi in BEAM_BARS:
+        if phi_max and phi > phi_max:
+            continue
         for n in range(min_bars, 7):
             clear = (width - n * phi) / (n - 1)
             if clear < max(phi, 25):

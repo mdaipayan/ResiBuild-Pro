@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 
 import numpy as np
 
@@ -56,15 +57,30 @@ def is13920_beam(bb, sp, L, w_grav_u, bw, D):
         steps.append(f"❌ b = {bw:.0f} mm, b/D = {bw/D:.2f}: need b ≥ 200 mm and b/D ≥ 0.3")
     Amin = 0.24 * math.sqrt(fck) / fy * bw * d
     cover = bb.clear_cover_beam
+    # IS 13920 cl. 7.1.1 (Amd 1): column ≥ 20 × largest beam bar → limit the beam bar size
+    phi_max = max(12, min(bb.col_b, bb.col_D) / 20)
+    for key in ("bottom", "top_left", "top_right"):
+        g = sp[key]
+        m = re.findall(r"(\d+)φ", str(g.get("bars", "")))
+        if m and max(int(x) for x in m) > phi_max and g.get("Ast", 0) > 0:
+            pick = choose_beam_bars(max(g["Ast"], g.get("Asc", 0) or 0), bw, cover, phi_max=phi_max)
+            if pick:
+                g.update(bars=f"{pick[0]}-{pick[1]}φ", area=pick[2])
+                steps.append(f"{key.replace('_', ' ').capitalize()}: bars limited to φ ≤ column/20 = "
+                             f"{phi_max:.0f} mm (IS 13920 cl. 7.1.1) → **{g['bars']}**")
+            else:
+                status = "REVISE"
+                steps.append(f"❌ {key}: {g['Ast']:.0f} mm² needs bars larger than column/20 = {phi_max:.0f} mm "
+                             "— widen the beam or enlarge the column (IS 13920 cl. 7.1.1).")
     for key in ("top_left", "top_right"):
         a = sp[key]["area"]
         if a == a and a < Amin:
-            n, phi, area = choose_beam_bars(Amin, bw, cover)
+            n, phi, area = choose_beam_bars(Amin, bw, cover, phi_max=phi_max)
             sp[key].update(bars=f"{n}-{phi}φ", area=area)
     top_max = max(sp["top_left"]["area"], sp["top_right"]["area"])
     need_bot = max(Amin, 0.5 * top_max, sp["bottom"]["Ast"])
     if sp["bottom"]["area"] != sp["bottom"]["area"] or sp["bottom"]["area"] < need_bot:
-        pick = choose_beam_bars(need_bot, bw, cover)
+        pick = choose_beam_bars(need_bot, bw, cover, phi_max=phi_max)
         if pick:
             sp["bottom"].update(bars=f"{pick[0]}-{pick[1]}φ", area=pick[2])
         else:
@@ -74,6 +90,8 @@ def is13920_beam(bb, sp, L, w_grav_u, bw, D):
     # continuous top bars ≥ 25% of max top steel
     hang = 12
     for phi in (12, 16, 20):
+        if phi > phi_max and phi > 12:
+            break
         if 2 * code.bar_area(phi) >= max(0.25 * top_max, Amin):
             hang = phi
             break
@@ -278,6 +296,23 @@ def design_columns_from_frame(b, res, s, beams, ductile):
         if ductile:
             steps.append(f"Strong-column weak-beam (IS 13920): ΣMc/ΣMb ≥ 1.4 at every joint → minimum "
                          f"**{c['scwb']:.2f}** ✅")
+            # IS 13920:2016 Amd 2 (cl. 7.1): factored axial stress in EQ combinations ≤ 0.40 fck
+            P_max = max(P for dd in dem for P, *_ in dd["rows"])
+            sig = P_max * 1e3 / Ag
+            if sig > 0.40 * b.fck:
+                status = "REVISE"
+                steps.append(f"❌ Axial stress {sig:.1f} MPa > 0.40·fck = {0.40 * b.fck:.1f} MPa "
+                             "(IS 13920 cl. 7.1, Amd 2) — increase the column size.")
+            else:
+                steps.append(f"Axial stress {sig:.1f} MPa ≤ 0.40·fck = {0.40 * b.fck:.1f} MPa (IS 13920 cl. 7.1, Amd 2) ✅")
+            # IS 13920 cl. 7.1.1 (Amd 1): min. column size ≥ 20 × largest beam bar passing/anchoring
+            db = max((int(x) for bm in res["beams"] for sp in bm["spans"]
+                      for g in (sp["bottom"], sp["top_left"], sp["top_right"])
+                      for x in re.findall(r"(\d+)φ", str(g.get("bars", "")))), default=12)
+            if min(bc, Dc) < 20 * db:
+                status = "REVISE"
+                steps.append(f"❌ Column {min(bc, Dc):.0f} mm < 20 × {db} mm beam bar = {20 * db} mm "
+                             "(IS 13920 cl. 7.1.1, Amd 1) — use smaller beam bars or a bigger column.")
         # ---- ties / hoops ----
         tie_phi = 8 if max(6, c["phi"] / 4) <= 8 else 10
         pitch = math.floor(min(min(bc, Dc), 16 * c["phi"], 300) / 25) * 25

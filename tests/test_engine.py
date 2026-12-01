@@ -234,7 +234,8 @@ def test_single_storey_sway_matches_hand_formula():
 # ---------------- frame-based design + IS 13920 ----------------
 def test_frame_design_passes_independent_recheck():
     from core.seismic import analyse
-    for b in (Building(), Building(n_storeys=3, seismic_zone="III", col_b=300, col_D=450)):
+    # 350 mm: IS 13920 Amd 1 needs column ≥ 20 × largest beam bar (16 mm → 320 mm)
+    for b in (Building(), Building(n_storeys=3, seismic_zone="III", col_b=350, col_D=450)):
         res = run_all(b)
         assert res["basis"] == "frame" and res["n_revise"] == 0
         s = analyse(b, res)
@@ -513,3 +514,82 @@ def test_stair_geometry_and_hand_check():
     # a too-steep stair is flagged
     bad = S.design(S.StairInput(riser_max=0.20, tread=0.22))
     assert bad["status"] == "REVISE"
+
+
+# ---------------------------------------------------------------- detailing & BBS
+def test_cutting_length_geometry():
+    from core import detailing as dt
+    # 90° bend, HYSD r = 4φ: deduction ≈ 2.93φ (site rule uses 2φ)
+    assert abs(dt.bend_deduction(10) / 10 - 2.93) < 0.01
+    # SP 34 Table 5.10 example link: 8φ, 260 × 480 mm → 1.59 m (pre-amendment hook 65 mm)
+    assert abs(dt.cl_link(260, 480, 8, ext=65) - 1590) / 1590 < 0.02
+    # IS 13920 Amd 1: hook extension 8φ ≥ 75 mm makes the link longer, never shorter
+    assert dt.cl_link(260, 480, 8) > dt.cl_link(260, 480, 8, ext=65)
+    assert abs(dt.unit_wt(12) - 0.889) < 1e-3
+
+
+def test_beam_detailing_rules():
+    from dataclasses import replace
+    from core import detailing as dt
+    b = replace(Building(), x_spans=[4.0, 4.5, 4.5, 4.0], col_b=300, col_D=300)
+    res = run_all(b)
+    bm = res["beams"][0]
+    d = dt.detail_beam(b, bm, ductile=False)
+    X, Ld = d["X"], code.dev_length(12, b.fy, b.fck)
+    for bar in d["bars"]:
+        assert bar.length <= dt.STOCK + 1                               # every piece fits a 12 m bar
+        if "Top extra" in bar.position and bar.shape == "A":           # interior supports
+            k = int(bar.position.split()[-1]) - 1
+            left, right = X[k] - bar.draw["x0"], bar.draw["x1"] - X[k]
+            assert left >= 0.25 * (X[k] - X[k - 1]) - 1 and right >= 0.25 * (X[k + 1] - X[k]) - 1
+            assert left - 150 >= Ld - 1 and right - 150 >= Ld - 1     # ≥ Ld beyond the column face
+    cont_bot = [x for x in d["bars"] if x.position == "Bottom, continuous"]
+    assert sum(x.n_per for x in cont_bot if x.draw["x0"] < X[0]) == 2   # two bars start at the left end
+    # ductile: laps in the middle half of a span and staggered by ≥ 1.3 × lap
+    dd = dt.detail_beam(b, bm, ductile=True)
+    lap = dt.lap_length(12, b.fy, b.fck, top=True, cover=b.clear_cover_beam)
+    for pos in ("Bottom, continuous", "Top, continuous (hanger)"):
+        pcs = [x for x in dd["bars"] if x.position == pos]
+        centres = sorted((p.draw["x1"] + q.draw["x0"]) / 2 for p in pcs for q in pcs
+                         if p is not q and 0 < p.draw["x1"] - q.draw["x0"] < 2 * lap and p.draw["x0"] < q.draw["x0"])
+        assert centres, pos
+        for c in centres:
+            i = max(k for k in range(len(X) - 1) if X[k] <= c)
+            assert X[i] + 0.25 * (X[i + 1] - X[i]) - 1 <= c <= X[i + 1] - 0.25 * (X[i + 1] - X[i]) + 1
+        assert all(b2 - a2 >= 1.3 * lap * 0.99 for a2, b2 in zip(centres, centres[1:]))
+    d_eff = bm["line"].D - b.clear_cover_beam - 8
+    for x in dd["bars"]:
+        if x.kind == "link":                                        # IS 13920 end zone ≤ d/4, 6φ, 100
+            assert "each end" in x.remark and x.draw["s_end"] <= min(d_eff / 4, 6 * 12, 100)
+            assert x.draw["s_mid"] <= d_eff / 2
+
+
+def test_slab_detailing_rules():
+    from core import detailing as dt
+    b = Building()
+    res = run_all(b)
+    sd = dt.detail_slabs(b, res["slabs"]["Floor"], "Floor")
+    corners = {}
+    for bar in sd["bars"]:
+        if "torsion" in bar.position:
+            corners.setdefault(bar.member, set()).add(bar.position.split()[1])
+    nx, ny = len(b.x_spans), len(b.y_spans)
+    # corner panel S1A: SW has two outer edges → ¾ mesh present
+    assert "SW" in corners["Floor S1A"]
+    for bar in sd["bars"]:
+        if bar.member == "Floor S1A" and "Corner SW" in bar.position:
+            assert "¾" in bar.remark
+        if "Top at" in bar.position:
+            assert int(bar.remark.split("@ ")[1].split()[0]) <= 300           # IS 456 max spacing
+    # shared edges listed once: number of 'Top over' sets = 2 × number of interior edges
+    n_int = (nx - 1) * ny + nx * (ny - 1)
+    assert sum(1 for x in sd["bars"] if x.position.startswith("Top over")) == 2 * n_int
+    assert all(x.length > 0 for x in sd["bars"])
+
+
+def test_is13920_amendment_column_checks():
+    from dataclasses import replace
+    b = replace(Building(), seismic_zone="III", col_b=300, col_D=300)
+    res = run_all(b)
+    txt = " ".join(" ".join(c["steps"]) for c in res["columns"])
+    assert "0.40·fck" in txt and "cl. 7.1" in txt

@@ -30,6 +30,7 @@ pages = {
         st.Page("views/beams.py", title="Beam design", icon="📏"),
         st.Page("views/columns.py", title="Column design", icon="🏛️"),
         st.Page("views/footings.py", title="Footing design", icon="🟫"),
+        st.Page("views/detailing.py", title="Detailing & BBS", icon="🧾"),
         st.Page("views/seismic.py", title="Frame & earthquake", icon="🌍"),
         st.Page("views/vibration.py", title="Roadside vibration", icon="🚚"),
     ],
