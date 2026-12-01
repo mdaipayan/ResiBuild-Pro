@@ -16,10 +16,25 @@ COLORS = {"col": "#D32F2F", "beam": "#1565C0", "slab": "#BBDEFB", "ok": "#2E7D32
           "bad": "#C62828", "warn": "#EF6C00", "steel": "#455A64"}
 
 
+def _upgrade(b):
+    """A Building kept in the session from before an app update can miss new fields (or be an
+    instance of the old class). Rebuild it from its own data so new fields take their defaults."""
+    fields = Building.__dataclass_fields__
+    if type(b) is Building and all(hasattr(b, f) for f in fields):
+        return b
+    try:
+        data = {f: getattr(b, f) for f in getattr(b, "__dataclass_fields__", {}) if hasattr(b, f)}
+        return Building(**{k: v for k, v in data.items() if k in fields})
+    except Exception:
+        return Building()
+
+
 def init_state():
     ss = st.session_state
     if "building" not in ss:
         ss.building = Building()
+    else:
+        ss.building = _upgrade(ss.building)
     ss.setdefault("learn", True)
     ss.setdefault("rates", {k: list(v) for k, v in DEFAULT_RATES.items()})
     ss.setdefault("extras", {"Electrical works": 8.0, "Plumbing & sanitary": 7.0, "Contingencies": 3.0})
