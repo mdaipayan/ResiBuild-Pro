@@ -69,6 +69,55 @@ with st.expander(f"🏗️ Balconies & chajjas (cantilever slabs) — torsion on
         st.markdown(f"**{cd['name']}** — top {cd['phi']}φ @ {cd['spacing']} c/c, distribution 8φ @ "
                     f"{cd['dist_spacing']} c/c · {status_badge(cd['status'])}")
         learn_steps(cd["steps"], f"Cantilever slab {cd['name']} — calculation")
+    for cn in res.get("corners", []):
+        st.info(f"Corner balcony found at **{cn['corner']}** ({LEVELS.get(cn['level'], '')}): corner square "
+                f"{cn['a'][0]:.2f} × {cn['a'][1]:.2f} m is shared by the two edge beams; corner bars and 3 diagonal "
+                "top bars are added to the bar bending schedule (SP 34 Cl. 9.5.3).")
+
+with st.expander(f"↪️ Off-centre loads on beams — pool walls, walls set to one side ({len(b.eccentric_loads or [])})",
+                 expanded=bool(b.eccentric_loads)):
+    st.caption("A wall or pool wall that does not sit on the beam centre line twists the beam: torque = load × offset. "
+               "Tick 'Torque only' when the weight is already counted elsewhere (for example a pool on the "
+               "'Pool / tank on slab' page) so it is not added twice.")
+    LV0 = {0: "Plinth", **LEVELS}
+    gx = [chr(65 + j) for j in range(ny_ + 1)]
+    gy = [str(i + 1) for i in range(nx_ + 1)]
+    beam_opts = [f"Beam {g} (X-dir)" for g in gx] + [f"Beam {g} (Y-dir)" for g in gy]
+    rows_e = [{"Name": e.get("name", ""), "Level": LV0.get(int(e.get("level", 1)), "Floor 1"),
+               "Beam": f"Beam {e.get('grid')} ({e.get('dir')}-dir)", "From span": int(e.get("from", 1)),
+               "To span": int(e.get("to", 1)), "Dead load (kN/m)": float(e.get("wd", 0)),
+               "Live load (kN/m)": float(e.get("wl", 0)), "Offset e (m)": float(e.get("e", 0)),
+               "Torque only": bool(e.get("torque_only", False))} for e in (b.eccentric_loads or [])]
+    ede = st.data_editor(pd.DataFrame(rows_e, columns=["Name", "Level", "Beam", "From span", "To span",
+                                                       "Dead load (kN/m)", "Live load (kN/m)", "Offset e (m)",
+                                                       "Torque only"]),
+                         num_rows="dynamic", hide_index=True, width="stretch", key="ecc_editor", column_config={
+                             "Level": st.column_config.SelectboxColumn(options=list(LV0.values()), required=True),
+                             "Beam": st.column_config.SelectboxColumn(options=beam_opts, required=True),
+                             "From span": st.column_config.NumberColumn(min_value=1, step=1),
+                             "To span": st.column_config.NumberColumn(min_value=1, step=1),
+                             "Offset e (m)": st.column_config.NumberColumn(
+                                 min_value=0.0, max_value=1.0, step=0.025,
+                                 help="Distance from the beam centre line to the centre of the wall"),
+                             "Torque only": st.column_config.CheckboxColumn()})
+    cmp_ = st.toggle("Also design compatibility torsion from the 3D frame", b.design_compat_torsion,
+                     help="IS 456 Cl. 41.1 allows ignoring it (the frame uses only 10 % of the twisting stiffness). "
+                          "Turn on for a more conservative design.")
+    if st.button("✅ Apply off-centre loads", type="primary"):
+        inv0 = {v: k for k, v in LV0.items()}
+        recs = []
+        for _, r_ in ede.dropna(subset=["Beam", "Offset e (m)"]).iterrows():
+            g_, d_ = r_["Beam"].replace("Beam ", "").replace("-dir)", "").split(" (")
+            f_, t_ = int(r_["From span"] or 1), int(r_["To span"] or r_["From span"] or 1)
+            recs.append({"name": str(r_["Name"] or f"Off-centre load {len(recs) + 1}"),
+                         "level": inv0.get(r_["Level"], 1), "dir": d_, "grid": g_, "from": min(f_, t_),
+                         "to": max(f_, t_), "wd": float(r_["Dead load (kN/m)"] or 0),
+                         "wl": float(r_["Live load (kN/m)"] or 0), "e": float(r_["Offset e (m)"] or 0),
+                         "torque_only": bool(r_["Torque only"])})
+        st.session_state.building = replace(b, eccentric_loads=recs, design_compat_torsion=cmp_)
+        st.rerun()
+
+with st.container():
     tors = [(bm["line"].name, sp) for bm in res["beams"] for sp in bm["spans"] if sp["shear"].get("torsion")]
     if tors:
         st.markdown("**Edge beams with torsion**")

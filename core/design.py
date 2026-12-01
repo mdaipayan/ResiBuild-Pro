@@ -83,8 +83,10 @@ def torsion_design(b, out: dict, sv: dict, bw: float, D: float, d: float, tc: fl
     cover = b.clear_cover_beam
     Tu, Vu = sv["Tu"], sv["Vu"]
     status = "OK"
-    steps.append(f"**Torsion (IS 456 Cl. 41)** — equilibrium torque from the cantilever slab: "
-                 f"**Tu = {Tu:.1f} kN·m** at each support (uniform torque, beam held at both columns)")
+    T_eq, T_fr = sv.get("T_eq", Tu), sv.get("T_frame", 0.0)
+    parts = f"equilibrium {T_eq:.1f}" + (f" + frame compatibility {Tu - T_eq:.1f}" if Tu - T_eq > 0.05 else "")
+    steps.append(f"**Torsion (IS 456 Cl. 41)** — {parts} → **Tu = {Tu:.1f} kN·m** at each support "
+                 "(off-centre loads / cantilever slabs; beam held against twist at both columns)")
     # 41.3 equivalent shear
     Ve = Vu + 1.6 * Tu * 1e3 / bw
     tve = Ve * 1e3 / (bw * d)

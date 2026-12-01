@@ -89,6 +89,11 @@ class Building:
     # each: {"name", "level" (1 = Floor 1 … n = Roof), "edge" (bottom/top/left/right), "from", "to" (span
     #        numbers, 1-based), "a" projection m, "t" root thickness mm, "ll" kN/m², "edge_load" kN/m at the tip}
     cantilevers: list = field(default_factory=list)
+    # ---- Off-centre line loads on beams (pool walls, walls set to one side, ledges) → torsion ----
+    # each: {"name", "level" (0 = plinth … n = roof), "dir" (X/Y), "grid" ("A".. or "1"..), "from", "to",
+    #        "wd", "wl" kN/m, "e" offset from beam centre line m, "torque_only" (load already counted elsewhere)}
+    eccentric_loads: list = field(default_factory=list)
+    design_compat_torsion: bool = False           # also design the frame (compatibility) torsion, Cl. 41.1
     # ---- Vastu planning (traditional guidelines; does not affect structural design) ----
     vastu: dict = field(default_factory=dict)
     # ---- Seismic (IS 1893 Part 1:2016) ----

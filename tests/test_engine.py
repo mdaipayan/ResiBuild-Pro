@@ -747,3 +747,39 @@ def test_torsion_detailing_rows():
     Ld = code.dev_length(main.phi, b.fy, b.fck)
     assert main.dims["A"] >= 1200 - b.clear_cover_slab + 300 + Ld - 1          # tip → over beam → Ld into slab
     assert dt.steel_by_member(det)["Slabs"] > sum(x.kg for s in det["slabs"] for x in s["bars"])
+
+
+def test_corner_balcony_offcentre_load_and_compat_torsion():
+    from dataclasses import replace
+    from core import detailing as dt
+    from core.analysis import corner_pairs
+    c1 = {"name": "Front", "level": 1, "edge": "bottom", "from": 1, "to": 3, "a": 1.2, "t": 150, "ll": 3.0,
+          "edge_load": 1.0}
+    c2 = {"name": "Side", "level": 1, "edge": "left", "from": 1, "to": 1, "a": 1.0, "t": 150, "ll": 3.0,
+          "edge_load": 1.0}
+    ecc = {"name": "Pool wall", "level": 1, "dir": "Y", "grid": "3", "from": 2, "to": 2, "wd": 8.0, "wl": 0.0,
+           "e": 0.1, "torque_only": True}
+    b = replace(Building(), cantilevers=[c1, c2], eccentric_loads=[ecc], beam_groups={"edge": (300, 600)})
+    assert [p["corner"] for p in corner_pairs(b)] == ["bottom-left"]
+    b0 = replace(b, cantilevers=[c1])
+    r, r0 = run_all(b), run_all(b0)
+    line = lambda res, n: next(x for x in res["beams"] if x["line"].name == n)["line"]
+    A, A0 = line(r, "Beam A (X-dir) – Floor 1"), line(r0, "Beam A (X-dir) – Floor 1")
+    # corner square adds load and torque to the end span only
+    assert A.wd[0] > A0.wd[0] and A.td[0] > A0.td[0] and math.isclose(A.wd[1], A0.wd[1])
+    g = 0.15 * 25 + b.floor_finish
+    assert math.isclose(A.wd[0] - A0.wd[0], (g * 1.2 * 1.0 + 1.0 * 2.2) / 2 / b.x_spans[0])
+    # off-centre wall: torque only, no extra vertical load
+    Y3, Y30 = line(r, "Beam 3 (Y-dir) – Floor 1"), line(run_all(replace(b, eccentric_loads=[])), "Beam 3 (Y-dir) – Floor 1")
+    assert math.isclose(Y3.td[1], 8.0 * 0.1) and math.isclose(Y3.wd[1], Y30.wd[1])
+    sp = next(x for x in r["beams"] if x["line"].name == "Beam 3 (Y-dir) – Floor 1")["spans"][1]
+    assert math.isclose(sp["shear"]["torsion"]["Tu"], 1.5 * 0.8 * b.y_spans[1] / 2)
+    # corner bars in the BBS
+    det = dt.building_bbs(b, r, False)
+    assert any("Diagonal" in x.position for x in det["cantilevers"])
+    # compatibility torsion option adds the frame torque
+    rc = run_all(replace(b, design_compat_torsion=True))
+    spc = next(x for x in rc["beams"] if x["line"].name == "Beam A (X-dir) – Floor 1")["spans"][1]
+    sp0 = next(x for x in r["beams"] if x["line"].name == "Beam A (X-dir) – Floor 1")["spans"][1]
+    assert spc["shear"]["torsion"]["Tu"] >= sp0["shear"]["torsion"]["Tu"]
+    assert math.isclose(spc["shear"]["torsion"]["Tu"], sp0["shear"]["torsion"]["Tu"] + spc["frame_env"]["T"], rel_tol=1e-6)

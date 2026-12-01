@@ -162,6 +162,76 @@ def _cant_on(b: Building, li: int, edge: str, span: int):
             yield c
 
 
+CORNER_OF = {("bottom", "left"): "bottom-left", ("bottom", "right"): "bottom-right",
+             ("top", "left"): "top-left", ("top", "right"): "top-right"}
+
+
+def corner_pairs(b: Building) -> list:
+    """Cantilevers on two adjacent edges that meet at a building corner (SP 34 Cl. 9.5.3)."""
+    nx, ny = len(b.x_spans), len(b.y_spans)
+    cs = getattr(b, "cantilevers", None) or []
+    out = []
+    for c1 in cs:
+        if c1.get("edge") not in ("bottom", "top"):
+            continue
+        for c2 in cs:
+            if c2.get("edge") not in ("left", "right") or int(c2.get("level", 1)) != int(c1.get("level", 1)):
+                continue
+            at_x = (c2["edge"] == "left" and int(c1.get("from", 1)) == 1) or \
+                   (c2["edge"] == "right" and int(c1.get("to", 1)) == nx)
+            at_y = (c1["edge"] == "bottom" and int(c2.get("from", 1)) == 1) or \
+                   (c1["edge"] == "top" and int(c2.get("to", 1)) == ny)
+            if at_x and at_y:
+                out.append({"x": c1, "y": c2, "corner": CORNER_OF[(c1["edge"], c2["edge"])],
+                            "level": int(c1.get("level", 1))})
+    return out
+
+
+def corner_share(b: Building, li: int, edge: str, span: int, bw_mm: float):
+    """Extra service UDL and torque on the end span of an edge beam from a balcony corner square.
+
+    The corner square a1 × a2 (plus its railing) hangs from both balconies; half goes to each edge
+    beam, spread over the end span, acting at a lever a_own/2 + b/2 from the beam axis.
+    """
+    nx, ny = len(b.x_spans), len(b.y_spans)
+    wd = wl = td = tl = 0.0
+    names = []
+    for cp in corner_pairs(b):
+        if cp["level"] != li:
+            continue
+        if edge in ("bottom", "top"):
+            own, other = cp["x"], cp["y"]
+            end = 0 if cp["y"]["edge"] == "left" else nx - 1
+            L = b.x_spans[end]
+        else:
+            own, other = cp["y"], cp["x"]
+            end = 0 if cp["x"]["edge"] == "bottom" else ny - 1
+            L = b.y_spans[end]
+        if own.get("edge") != edge or span != end:
+            continue
+        a1, a2 = float(own["a"]), float(other["a"])
+        t = max(float(own.get("t", 125)), float(other.get("t", 125))) / 1000
+        g = t * b.unit_wt_concrete + b.floor_finish
+        q = max(float(own.get("ll", 3.0)), float(other.get("ll", 3.0)))
+        P = max(float(own.get("edge_load", 0)), float(other.get("edge_load", 0)))
+        half = bw_mm / 2000
+        Ws = g * a1 * a2 / 2 / L                  # slab of the corner square (half to this beam)
+        Wr = P * (a1 + a2) / 2 / L                # railing round the corner (half to this beam)
+        Wl = q * a1 * a2 / 2 / L
+        wd, wl = wd + Ws + Wr, wl + Wl
+        td += Ws * (a1 / 2 + half) + Wr * (a1 + half)     # railing taken at the tip (conservative)
+        tl += Wl * (a1 / 2 + half)
+        names.append(f"corner {cp['corner']}")
+    return wd, wl, td, tl, names
+
+
+def _ecc_on(b: Building, li: int, direction: str, grid: str, span: int):
+    for e in getattr(b, "eccentric_loads", None) or []:
+        if int(e.get("level", 1)) == li and e.get("dir") == direction and str(e.get("grid")) == grid and \
+                int(e.get("from", 1)) - 1 <= span <= int(e.get("to", 1)) - 1:
+            yield e
+
+
 def build_beam_lines(b: Building) -> list:
     """Create all beam lines with their dead and live UDLs (sizes per member group)."""
     from .heavyload import panel_extra_dead
@@ -214,6 +284,15 @@ def build_beam_lines(b: Building) -> list:
                         cl = cantilever_line_loads(b, c, bw)
                         d, l, tdd, tll = d + cl["wd"], l + cl["wl"], tdd + cl["td"], tll + cl["tl"]
                         names_.append(c.get("name", "cantilever"))
+                    cwd, cwl, ctd, ctl, cnm = corner_share(b, li, edge, i, bw)
+                    d, l, tdd, tll = d + cwd, l + cwl, tdd + ctd, tll + ctl
+                    names_ += cnm
+                for e in _ecc_on(b, li, "X", LETTERS[j], i):
+                    if not e.get("torque_only"):
+                        d, l = d + float(e.get("wd", 0)), l + float(e.get("wl", 0))
+                    tdd += float(e.get("wd", 0)) * abs(float(e.get("e", 0)))
+                    tll += float(e.get("wl", 0)) * abs(float(e.get("e", 0)))
+                    names_.append(e.get("name", "off-centre load"))
                 wd.append(d)
                 wlv.append(l)
                 tq_d.append(tdd)
@@ -249,6 +328,15 @@ def build_beam_lines(b: Building) -> list:
                         cl = cantilever_line_loads(b, c, bw)
                         d, l, tdd, tll = d + cl["wd"], l + cl["wl"], tdd + cl["td"], tll + cl["tl"]
                         names_.append(c.get("name", "cantilever"))
+                    cwd, cwl, ctd, ctl, cnm = corner_share(b, li, edge, j, bw)
+                    d, l, tdd, tll = d + cwd, l + cwl, tdd + ctd, tll + ctl
+                    names_ += cnm
+                for e in _ecc_on(b, li, "Y", str(i + 1), j):
+                    if not e.get("torque_only"):
+                        d, l = d + float(e.get("wd", 0)), l + float(e.get("wl", 0))
+                    tdd += float(e.get("wd", 0)) * abs(float(e.get("e", 0)))
+                    tll += float(e.get("wl", 0)) * abs(float(e.get("e", 0)))
+                    names_.append(e.get("name", "off-centre load"))
                 wd.append(d)
                 wlv.append(l)
                 tq_d.append(tdd)

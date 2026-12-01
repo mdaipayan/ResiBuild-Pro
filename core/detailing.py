@@ -856,6 +856,30 @@ def detail_cantilevers(b, res: dict) -> list[Bar]:
         rows.append(Bar(mem, f"K{k}-2", "Distribution bars (top, under main bars)", 8, "A", {"A": each},
                         (math.floor((a - cov) / sd) + 1) * pieces, 1,
                         f"@ {sd} c/c" + (f", {pieces} pieces lapped {lap:.0f} mm" if pieces > 1 else ""), kind="slab"))
+    # corner squares where two balconies meet (SP 34 Cl. 9.5.3)
+    from core.analysis import corner_pairs
+    dsg_by = {d["name"]: d for d in res.get("cantilevers", [])}
+    for k, cp in enumerate(corner_pairs(b), start=1):
+        cx, cy = cp["x"], cp["y"]
+        dx, dy = dsg_by.get(cx.get("name"), {}), dsg_by.get(cy.get("name"), {})
+        if not dx or not dy:
+            continue
+        mem = f"Balcony corner {cp['corner']} ({cx.get('name')} + {cy.get('name')})"
+        bwx = b.beam_size(True, cp["level"])[0]
+        for own, other, dd, lab in ((cx, cy, dx, "X-balcony bars run on into the corner"),
+                                    (cy, cx, dy, "Y-balcony bars run on into the corner")):
+            a_o, a_t = float(own["a"]) * 1000, float(other["a"]) * 1000
+            n = math.floor((a_t - cov) / dd["spacing"]) + 1
+            rows.append(Bar(mem, f"KC{k}-{1 if own is cx else 2}", f"Corner top bars ({lab})", dd["phi"], "L",
+                            {"A": a_o - cov + bwx + dd["Ld"], "B": max(0.6 * float(own.get("t", 125)), 100) - 2 * cov},
+                            n, 1, f"@ {dd['spacing']} c/c over the corner square, both layers at the top "
+                                  "(no fan bars, SP 34 Cl. 9.5.3)", kind="slab"))
+        phi_d = max(dx["phi"], dy["phi"], 10)
+        a_min = min(float(cx["a"]), float(cy["a"])) * 1000
+        Ld_d = code.dev_length(phi_d, b.fy, b.fck)
+        rows.append(Bar(mem, f"KC{k}-3", "Diagonal top bars over the corner column", phi_d, "A",
+                        {"A": math.sqrt(2) * (a_min - cov) + Ld_d + bwx}, 3, 1,
+                        "3 bars across the corner, Ld into the floor slab (crack control, tie-back)", kind="slab"))
     return rows
 
 

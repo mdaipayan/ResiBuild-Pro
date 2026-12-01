@@ -37,10 +37,22 @@ def run_all(b: Building) -> dict:
 
     cants = [design_cantilever(b, c, b.beam_size(True, int(c.get("level", 1)))[0])
              for c in (getattr(b, "cantilevers", None) or [])]
+    from .analysis import corner_pairs
+    corners = []
+    for cp in corner_pairs(b):
+        a1, a2 = float(cp["x"]["a"]), float(cp["y"]["a"])
+        corners.append({"corner": cp["corner"], "level": cp["level"], "a": (a1, a2), "steps": [
+            f"### Balcony corner {cp['corner']} — {cp['x'].get('name')} meets {cp['y'].get('name')}",
+            f"Corner square {a1:.2f} × {a2:.2f} m hangs from the corner column. Half of its weight and railing "
+            "is given to each edge beam (end span), with its torque (SP 34 Cl. 9.5.3: account for tie-back "
+            "loading at corners).",
+            "Detailing: top bars of both balconies continue over the corner square (two layers), 3 diagonal top "
+            "bars across the corner, Ld into the floor slab; no fan-type bars; keep the drain outlet away from "
+            "the corner."]})
     statuses = ([s["status"] for v in slabs.values() for s in v] + [c["status"] for c in cants]
                 + [sp["status"] for bm in beams for sp in bm["spans"]]
                 + [c["status"] for c in columns] + [f["status"] for f in footings])
-    out = {"lines": lines, "col_loads": cols, "slabs": slabs, "beams": beams, "cantilevers": cants,
+    out = {"lines": lines, "col_loads": cols, "slabs": slabs, "beams": beams, "cantilevers": cants, "corners": corners,
             "columns": columns, "footings": footings,
             "foundation_notes": f_notes, "footing_of": f_map,
             "n_revise": sum(s == "REVISE" for s in statuses), "n_members": len(statuses), "basis": "gravity"}

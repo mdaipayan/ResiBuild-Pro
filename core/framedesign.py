@@ -155,14 +155,25 @@ def design_beams_from_frame(b, res, s, ductile):
         bl = lines[e.tag["line"]]
         bb = b.with_beam(bl.bw, bl.D)
         from .analysis import span_torque
+        T_fr = 0.0                                   # compatibility torsion from the 3D frame (cracked J)
+        for name, fac in combos:
+            f = sum(v * F[c][ei] for c, v in fac.items())
+            T_fr = max(T_fr, abs(f[3]), abs(f[9]))
+        T_eq = span_torque(bl, e.tag["span"])
         sv = {"span": e.tag["span"] + 1, "L": e.L, "Mu_sag": max(sag, 0), "Mu_hog_left": max(hog_i, 0),
-              "Mu_hog_right": max(hog_j, 0), "Vu": V, "Tu": span_torque(bl, e.tag["span"])}
+              "Mu_hog_right": max(hog_j, 0), "Vu": V,
+              "Tu": T_eq + (T_fr if getattr(b, "design_compat_torsion", False) else 0.0),
+              "T_eq": T_eq, "T_frame": T_fr}
         sp = design_beam_span(bb, sv, bl.name)
         sp["steps"].insert(1, f"Design forces = envelope of {len(combos)} IS 1893 combinations from the 3D frame: "
                               f"hogging L {hog_i:.1f} ({gov.get('hog_i', '—')}), hogging R {hog_j:.1f} "
                               f"({gov.get('hog_j', '—')}), sagging {sag:.1f} kN·m ({gov.get('sag', '—')}), "
                               f"Vu {V:.1f} kN ({gov.get('V', '—')})")
-        sp["frame_env"] = {"hog_i": hog_i, "hog_j": hog_j, "sag": sag, "V": V}
+        sp["frame_env"] = {"hog_i": hog_i, "hog_j": hog_j, "sag": sag, "V": V, "T": T_fr}
+        if T_fr > 0.5:
+            sp["steps"].insert(2, f"Compatibility torsion from the frame (10 % of uncracked GJ): {T_fr:.1f} kN·m — "
+                                  + ("**included** in Tu (option on)" if getattr(b, "design_compat_torsion", False)
+                                     else "not designed, allowed by IS 456 Cl. 41.1 (option off)"))
         if ductile:
             w_g = 1.2 * (e.udl["DL"] + e.udl["LL"])
             tors = sp["shear"].get("torsion")
