@@ -202,3 +202,99 @@ def slab_plan(sd: dict, b) -> bytes:
     ax.set_title(f"{sd['level']} slab — reinforcement plan (one typical bar shown per set)", fontsize=10,
                  loc="left")
     return _png(fig)
+
+
+def column_elevation(ct: dict, b) -> bytes:
+    """Elevation of one column type: footing, levels, bar lifts with laps, tie zones."""
+    lv = [z * 1000 for z in ct["levels"]]
+    zf = -b.footing_depth * 1000
+    Df = ct["Df"]
+    Dc = ct["Dc"]
+    hx = 2.2                                        # horizontal exaggeration for readability
+    W = Dc * hx
+    fig, ax = plt.subplots(figsize=(5.2, 9))
+    Bf = max(W * 2.6, 1600)
+    ax.add_patch(Rectangle((-Bf / 2, zf), Bf, Df, fc=COL["col"], ec="k", lw=1))
+    ax.text(Bf / 2 + 60, zf + Df / 2, "footing", va="center", fontsize=8, color="#455A64")
+    ax.add_patch(Rectangle((-W / 2, zf + Df), W, lv[-1] - zf - Df, fc=COL["conc"], ec="k", lw=1, zorder=0.2))
+    ax.axhline(0, color="#8D6E63", lw=1, ls="--")
+    ax.text(-Bf / 2, 40, "GL", fontsize=8, color="#8D6E63")
+    names = ["Plinth"] + [f"Floor {k}" for k in range(1, len(lv) - 1)] + ["Roof"]
+    for z, nm in zip(lv, names):
+        ax.add_patch(Rectangle((-W / 2 - 500, z - ct["beamD"]), W + 1000, ct["beamD"], fc="#CFD8DC",
+                               ec="#90A4AE", lw=0.6, zorder=0.3))
+        ax.text(W / 2 + 560, z, f"{nm}  +{z / 1000:.2f}", va="center", fontsize=8)
+    # tie zones (ductile)
+    tie = next(x for x in ct["bars"] if x.position.startswith("Ties"))
+    if ct["ductile"]:
+        import re as _re
+        m = _re.search(r"lo = (\d+)", tie.remark)
+        lo = float(m.group(1)) if m else 0
+        ax.add_patch(Rectangle((-W / 2, zf + Df - 300), W, lo + 300, fc=COL["dense"], ec="none", alpha=0.8,
+                               zorder=0.4))
+        ax.add_patch(Rectangle((-W / 2, lv[0] - ct["beamD"] - lo), W, lo + ct["beamD"], fc=COL["dense"],
+                               ec="none", alpha=0.8, zorder=0.4))
+        for z0, z1 in zip(lv[:-1], lv[1:]):
+            for a in (z0, z1 - ct["beamD"] - lo):
+                ax.add_patch(Rectangle((-W / 2, a), W, lo, fc=COL["dense"], ec="none", alpha=0.8, zorder=0.4))
+            ax.add_patch(Rectangle((-W / 2, z1 - ct["beamD"]), W, ct["beamD"], fc=COL["dense"], ec="none",
+                                   alpha=0.8, zorder=0.4))
+    # bars: two groups drawn at the two faces
+    main = [x for x in ct["bars"] if x.position.startswith("Main")]
+    groups = {}
+    for x in main:
+        groups.setdefault(x.remark + str(x.n_per) + ("g2" if x.mark > main[len(main) // 2 - 1].mark and ct["ductile"] else ""), []).append(x)
+    xs = [-W / 2 + 40 * hx, W / 2 - 40 * hx]
+    palette = [COL["bot"], COL["top"]]
+    half = len(main) // 2 if ct["ductile"] else len(main)
+    sets = [main[:half], main[half:]] if ct["ductile"] else [main, main]
+    for k, (x0, bars) in enumerate(zip(xs, sets)):
+        for i, bar in enumerate(bars):
+            dx = (14 if i % 2 else 0) * (1 if k == 0 else -1)
+            ax.plot([x0 + dx, x0 + dx], [bar.draw["z0"], bar.draw["z1"]], color=palette[k], lw=2.2,
+                    solid_capstyle="butt")
+            if bar.shape in ("L", "U"):
+                if bar.draw["z0"] == ct["z_bot"]:
+                    ax.plot([x0 + dx, x0 + dx + (1 if k == 0 else -1) * -ct["foot"] * hx * 0 - (ct["foot"] if k == 0 else -ct["foot"])],
+                            [ct["z_bot"], ct["z_bot"]], color=palette[k], lw=2.2)
+                if bar.draw["z1"] == ct["z_top"]:
+                    ax.plot([x0 + dx, x0 + dx + (ct["head"] if k == 0 else -ct["head"])],
+                            [ct["z_top"], ct["z_top"]], color=palette[k], lw=2.2)
+            if k == 0:
+                ax.text(x0 - 90, (bar.draw["z0"] + bar.draw["z1"]) / 2, f"{bar.mark}", ha="right", va="center",
+                        fontsize=7, color=palette[k], fontweight="bold")
+    ax.text(0, ct["z_top"] + 350, f"{ct['n']}-{ct['phi']}φ, ties {tie.phi}φ: {tie.remark}", ha="center",
+            fontsize=7.5, wrap=True)
+    ax.set_xlim(-Bf / 2 - 300, W / 2 + 2300)
+    ax.set_ylim(zf - 300, lv[-1] + 800)
+    ax.axis("off")
+    ax.set_title(f"{ct['name']}\nelevation (width drawn ×{hx:.1f}); "
+                 + ("laps staggered in the central half (IS 13920)" if ct["ductile"] else "laps just above floor level"),
+                 fontsize=9, loc="left")
+    return _png(fig)
+
+
+def column_section(ct: dict) -> bytes:
+    bc, Dc, cov, t, phi, n = ct["bc"], ct["Dc"], ct["cover"], ct["tphi"], ct["phi"], ct["n"]
+    fig, ax = plt.subplots(figsize=(2.6, 2.6 * Dc / bc if Dc / bc < 2.6 else 6.5))
+    ax.add_patch(Rectangle((0, 0), bc, Dc, fc=COL["conc"], ec="k", lw=1.2))
+    ax.add_patch(Rectangle((cov + t / 2, cov + t / 2), bc - 2 * cov - t, Dc - 2 * cov - t, fc="none",
+                           ec=COL["link"], lw=1.6))
+    x0, x1 = cov + t + phi / 2, bc - cov - t - phi / 2
+    per = (n - 4) // 2
+    ys = [cov + t + phi / 2 + k * (Dc - 2 * (cov + t) - phi) / (per + 1) for k in range(per + 2)]
+    for y in ys:
+        for x in (x0, x1):
+            ax.add_patch(Circle((x, y), phi / 2, fc=COL["top"], ec="k", lw=0.5))
+    ct_bar = next((x for x in ct["bars"] if x.shape == "TIE"), None)
+    if ct_bar:
+        k = int(ct_bar.remark.split()[0])
+        mids = ys[1:-1] if k == len(ys) - 2 else ys[1:-1][::2]
+        for y in mids:
+            ax.plot([x0 - phi / 2, x1 + phi / 2], [y, y], color=COL["top_x"], lw=1.4)
+    ax.set_xlim(-20, bc + 20)
+    ax.set_ylim(-20, Dc + 20)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title(f"{bc:.0f} × {Dc:.0f}: {n}-{phi}φ", fontsize=9)
+    return _png(fig)

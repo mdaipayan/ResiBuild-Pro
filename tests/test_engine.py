@@ -608,3 +608,50 @@ def test_is13920_amendment_column_checks():
     res = run_all(b)
     txt = " ".join(" ".join(c["steps"]) for c in res["columns"])
     assert "0.40·fck" in txt and "cl. 7.1" in txt
+
+
+def test_column_detailing_rules():
+    from dataclasses import replace
+    from core import detailing as dt
+    assert dt._restrained([0, 60, 120, 180]) == 1          # bars ≤ 75 mm apart → alternate bars tied
+    assert dt._restrained([0, 114, 228, 342]) == 2         # > 75 mm → every intermediate bar tied
+    for b, duct in ((Building(), False), (replace(Building(), n_storeys=3, seismic_zone="III",
+                                                  col_b=350, col_D=450), True)):
+        res = run_all(b)
+        cols = dt.detail_columns(b, res, duct)
+        assert cols["types"] and not [n for n in cols["notes"] if "exceeds 12 m" in n]
+        for ct in cols["types"]:
+            main = [x for x in ct["bars"] if x.position.startswith("Main")]
+            assert sum(x.n_per for x in main if x.draw["z0"] == ct["z_bot"]) == ct["n"]   # every bar starts
+            assert sum(x.n_per for x in main if x.draw["z1"] == ct["z_top"]) == ct["n"]   # and reaches the roof
+            lv = [z * 1000 for z in ct["levels"]]
+            starts = sorted({x.draw["z0"] for x in main if x.draw["z0"] != ct["z_bot"]})
+            for a in starts:                                   # lap from a to a + lap
+                c = a + ct["lap"] / 2
+                if duct:
+                    k = max(i for i in range(len(lv) - 1) if lv[i] <= c)
+                    h = lv[k + 1] - lv[k]
+                    assert lv[k] + h / 4 - 1 <= a and a + ct["lap"] <= lv[k + 1] - h / 4 + 1
+                else:
+                    assert any(abs(a - z) < 1 for z in lv)    # gravity: lap starts at floor level
+            if duct:
+                tie = next(x for x in ct["bars"] if x.position.startswith("Ties"))
+                assert "300 mm into the footing" in tie.remark
+
+
+def test_footing_detailing_and_estimate_link():
+    from core import detailing as dt
+    from core.estimate import take_off
+    b = Building()
+    res = run_all(b)
+    ft = dt.detail_footings(b, res)
+    for x in ft["bars"]:
+        Ld = code.dev_length(x.phi, b.fy, b.fck)
+        proj = float(x.remark.split("> " if x.shape == "U" else "≤ ")[1].split()[0])
+        assert (x.shape == "U") == (proj < Ld)
+    det = dt.building_bbs(b, res, False)
+    by = dt.steel_by_member(det)
+    q = take_off(b, res, steel_bbs=by)
+    assert q["steel_source"] == "bbs"
+    assert abs(q["steel_breakup"]["Beams"] - by["Beams"] * 1.03) < 1e-6
+    assert q["steel_kg"] < q["steel_thumb_kg"] * 1.3

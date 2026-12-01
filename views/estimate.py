@@ -11,7 +11,14 @@ st.title("💰 Quantities, materials & BOQ")
 b = st.session_state.building
 st.session_state.stair_m3 = st.number_input("Staircase concrete allowance per storey (m³)", 0.0, 5.0,
                                             float(st.session_state.stair_m3), 0.1)
+st.session_state.steel_from_bbs = st.toggle(
+    "Steel from the bar bending schedule (detailed)", st.session_state.get("steel_from_bbs", True),
+    help="On: footings, columns, beams and slabs are taken bar by bar from the Detailing & BBS page. "
+         "Off: quick estimate from designed bar areas + 8% for laps and wastage.")
 q = quantities()
+if q.get("steel_source") == "bbs":
+    st.caption(f"Steel from the bar bending schedule: {q['steel_kg']:,.0f} kg "
+               f"(quick method would give {q['steel_thumb_kg']:,.0f} kg).")
 
 t1, t2, t3 = st.tabs(["📐 Quantities", "🧱 Materials", "🧾 BOQ & cost"])
 with t1:

@@ -112,6 +112,8 @@ def is2502_formula(shape: str, dims: dict, phi: float) -> float:
         return 2 * (Ai + Ei) + 24 * phi + 2 * max(0.0, 75 - 8 * phi)
     if shape == "CHAIR":
         return 2 * dims["A"] + 2 * dims["B"] + dims["C"] - 4 * ded
+    if shape == "TIE":     # inside length + 12d per 135° hook (half of Table VIII ref. A allowance)
+        return dims["A"] - 2 * phi + 24 * phi + 2 * max(0.0, 75 - 8 * phi)
     return float("nan")
 
 
@@ -136,6 +138,7 @@ SHAPES = {
     "U": "Bar with 90° bends at both ends",
     "LINK": "Closed link, 135° hooks",
     "CHAIR": "Chair",
+    "TIE": "Cross-tie, 135° hooks both ends",
 }
 
 
@@ -150,6 +153,9 @@ def cutting_length(shape: str, dims: dict, phi: float) -> float:
         return cl_link(dims["A"], dims["B"], phi)
     if shape == "CHAIR":   # two feet A, two legs B, top C, four 90° bends
         return 2 * dims["A"] + 2 * dims["B"] + dims["C"] - 4 * bend_deduction(phi)
+    if shape == "TIE":     # straight A (outside) with a 135° hook at each end
+        r = K_LINK * phi
+        return dims["A"] - 2 * (r + phi) + 2 * (math.radians(135) * (r + phi / 2) + max(8 * phi, 75.0))
     raise ValueError(shape)
 
 
@@ -625,6 +631,191 @@ def detail_slabs(b, panels: list, level: str, beam_bw: float = 230.0, n_members:
     return {"level": level, "bars": rows, "notes": notes, "Xg": Xg, "Yg": Yg, "by": by}
 
 
+# ------------------------------------------------------------------ columns
+def _levels(b):
+    """Column joint levels (m) measured from ground: plinth, floors…, roof."""
+    z1 = b.plinth_height
+    return [z1 + k * b.floor_height for k in range(0, b.n_storeys + 1)]
+
+
+def _restrained(pos_along: list[float], limit: float = 75.0) -> int:
+    """Intermediate bars on a face that need their own cross-tie (IS 456 cl. 26.5.3.2 b).
+
+    Corner bars are held by the hoop. If the bars are not more than 75 mm apart, only
+    alternate bars need restraint; otherwise every intermediate bar is tied.
+    """
+    pts = sorted(pos_along)
+    m = len(pts) - 2
+    if m <= 0:
+        return 0
+    gaps = [b2 - a2 for a2, b2 in zip(pts, pts[1:])]
+    return m if max(gaps) > limit else m // 2
+
+
+def detail_columns(b, res: dict, ductile: bool) -> dict:
+    """Column bars from the footing to the roof, laps, ties and cross-ties; identical columns grouped."""
+    levels = _levels(b)
+    fby = {f["column"]: f for f in res["footings"] if f.get("column")}
+    for f in res["footings"]:
+        for c in f.get("columns", []) or []:
+            fby.setdefault(c, f)
+    beamD = max((bm["line"].D for bm in res["beams"] if bm["line"].level != "Plinth"), default=450)
+    groups = {}
+    for c in res["columns"]:
+        if c.get("status") == "REVISE" or not c.get("n_bars"):
+            continue
+        f = fby.get(c["column"], {})
+        key = (tuple(c["size"]), c["n_bars"], c["phi"], c["tie_phi"], c["pitch"], c.get("pitch_end", c["pitch"]),
+               round(c.get("lo", 0)), int(f.get("D", 0) or 0))
+        groups.setdefault(key, []).append(c["column"])
+    out = []
+    notes = []
+    fy, fck = b.fy, b.fck
+    cov = b.clear_cover_col
+    cf = b.clear_cover_footing
+    for gi, (key, names) in enumerate(sorted(groups.items(), key=lambda t: -len(t[1])), start=1):
+        (bc, Dc), n, phi, tphi, pitch, p_end, lo, Df = key
+        Df = Df or 450
+        nm = len(names)
+        mem = f"Column type C{gi} ({', '.join(names)})"
+        tag = f"C{gi}-"
+        cnt = iter(range(1, 99))
+        rows: list[Bar] = []
+        Ld = code.dev_length(phi, fy, fck)
+        lap = max(lap_length(phi, fy, fck), 30 * phi)
+        # bottom of bar: on the footing mat; top: under roof-beam top cover
+        z_bot = -b.footing_depth * 1000 + cf + 2 * 12
+        z_top = levels[-1] * 1000 - b.clear_cover_beam - 10
+        straight_in_ftg = Df - cf - 2 * 12
+        foot = max(12 * phi, round((Ld - straight_in_ftg - 8 * phi) / 5) * 5)
+        straight_in_beam = beamD - b.clear_cover_beam - 10
+        head = max(12 * phi, round((Ld - straight_in_beam - 8 * phi) / 5) * 5)
+        joints = [z * 1000 for z in levels[:-1]]          # splice above plinth and each floor
+        storeys = [(z * 1000, z2 * 1000) for z, z2 in zip(levels[:-1], levels[1:])]
+        if ductile:
+            # IS 13920 cl. 7.3.2.1: laps in the central half of the storey, ≤ 50 % bars at one section
+            g1, g2 = [], []
+            for z0, z1_ in storeys:
+                mid = (z0 + z1_) / 2
+                a1, a2 = mid - 0.65 * lap, mid + 0.65 * lap
+                if a1 - lap / 2 < z0 + (z1_ - z0) / 4 or a2 + lap / 2 > z1_ - (z1_ - z0) / 4:
+                    notes.append(f"{mem}: laps of {lap:.0f} mm cannot be staggered inside the central half "
+                                 f"of a {(z1_ - z0) / 1000:.2f} m storey — use mechanical couplers or check.")
+                g1.append(a1)
+                g2.append(a2)
+            plans = [(n // 2, g1), (n - n // 2, g2)]
+        else:
+            plans = [(n, [j + lap / 2 for j in joints])]   # lap starts at floor level
+        for nb, centres in plans:
+            # ductile: the top storey has no splice above it; gravity: one lap above each joint
+            cuts = centres[:len(storeys) - 1] if ductile else centres
+            a = z_bot
+            pieces = []
+            for k, zc in enumerate(cuts):
+                e = zc + lap / 2
+                pieces.append((("L", {"A": e - a, "B": foot}) if k == 0 else ("A", {"A": e - a}), a, e))
+                a = zc - lap / 2
+            pieces.append((("L", {"A": z_top - a, "B": head}) if cuts else ("U", {"A": z_top - a, "B": foot, "C": head}),
+                           a, z_top))
+            for (shape, dims), a, e in pieces:
+                pos = ("Starter from footing" if a == z_bot else
+                       "Top lift into roof beam" if e == z_top else "Lift")
+                if dims["A"] > STOCK:
+                    notes.append(f"{mem}: a {dims['A'] / 1000:.1f} m piece exceeds 12 m — add a lap.")
+                rows.append(Bar(mem, f"{tag}{next(cnt)}", f"Main bars — {pos}", phi, shape, dims, nb, nm,
+                                f"lap {lap:.0f} mm" + (" staggered, central half (IS 13920)" if ductile else
+                                                        " just above floor level"), kind="column",
+                                draw={"z0": a, "z1": e}))
+        # ties
+        A_out, B_out = bc - 2 * cov, Dc - 2 * cov
+        n_ties = 0
+        txt = []
+        z_ftg_top = -b.footing_depth * 1000 + Df
+        segs = [(z_ftg_top, levels[0] * 1000)] + storeys
+        for z0, z1_ in segs:
+            h = z1_ - z0
+            if ductile and p_end < pitch:
+                clear = h - beamD
+                zone = max(lo, 0)
+                n_e = 2 * (math.floor((zone - 50) / p_end) + 1)
+                n_m = max(0, math.ceil((clear - 2 * zone) / pitch) - 1)
+                n_j = math.ceil(beamD / p_end)                  # hoops continue through the joint
+                n_l = 0
+                if pitch > 150:
+                    n_l = max(0, math.ceil(2.3 * lap / 150) - math.floor(2.3 * lap / pitch))
+                n_ties += n_e + n_m + n_j + n_l
+            else:
+                n_ties += math.floor(h / pitch) + 1
+        if ductile and p_end < pitch:
+            n_ties += math.ceil(300 / p_end)        # IS 13920 cl. 7.4.1: hoops ≥ 300 mm into the footing
+            txt.append(f"{p_end} c/c over lo = {lo:.0f} mm at each end, through the joint and 300 mm into the "
+                       f"footing, {pitch} c/c middle"
+                       + (", ≤ 150 over laps" if pitch > 150 else ""))
+        else:
+            txt.append(f"{pitch} c/c full height")
+        rows.append(Bar(mem, f"{tag}{next(cnt)}", "Ties (closed hoops)", tphi, "LINK", {"A": A_out, "B": B_out},
+                        n_ties, nm, txt[0], kind="column", draw={"ties": True}))
+        # cross-ties for intermediate bars on the long faces
+        per_face = (n - 4) // 2
+        if per_face > 0:
+            ys = [-(Dc / 2 - cov - tphi - phi / 2) + k * (Dc - 2 * (cov + tphi) - phi) / (per_face + 1)
+                  for k in range(per_face + 2)]
+            n_ct = _restrained(ys, 75)
+            if n_ct:
+                rows.append(Bar(mem, f"{tag}{next(cnt)}", "Cross-ties (across the width)", tphi, "TIE",
+                                {"A": A_out}, n_ct * n_ties, nm,
+                                f"{n_ct} per hoop set, 135° hooks round the middle bars (IS 456 cl. 26.5.3.2)",
+                                kind="column"))
+        out.append({"name": mem, "names": names, "bc": bc, "Dc": Dc, "n": n, "phi": phi, "bars": rows,
+                    "levels": levels, "z_bot": z_bot, "z_top": z_top, "lap": lap, "foot": foot, "head": head,
+                    "Df": Df, "beamD": beamD, "cover": cov, "tphi": tphi, "ductile": ductile})
+    skipped = [c["column"] for c in res["columns"] if c.get("status") == "REVISE" or not c.get("n_bars")]
+    if skipped:
+        notes.append("Not detailed (design shows REVISE): " + ", ".join(skipped))
+    return {"types": out, "notes": notes}
+
+
+# ------------------------------------------------------------------ footings
+def detail_footings(b, res: dict) -> dict:
+    rows: list[Bar] = []
+    notes = []
+    cf = b.clear_cover_footing
+    groups = {}
+    for f in res["footings"]:
+        if f.get("type") != "Isolated":
+            continue
+        key = (f["B"], f["L"], f["D"], f["phi"], f["spacing"])
+        groups.setdefault(key, []).append(f)
+    for gi, ((B, L, D, phi, s), fs) in enumerate(sorted(groups.items(), key=lambda t: -len(t[1])), start=1):
+        Bm, Lm = B * 1000, L * 1000
+        col = next((c for c in res["columns"] if c["column"] == fs[0]["column"]), None)
+        bc, Dc = col["size"] if col else (b.col_b, b.col_D)
+        Ld = code.dev_length(phi, b.fy, b.fck)
+        mem = f"Footing type F{gi} ({', '.join(f['id'] for f in fs)})"
+        leg_cap = D - 2 * cf - 2 * phi
+        for dirn, run, across, cdim in (("L", Lm, Bm, Dc), ("B", Bm, Lm, bc)):
+            proj = (run - cdim) / 2 - cf                       # bar length available beyond the column face
+            n = math.floor((across - 2 * cf - phi) / s) + 1
+            if proj >= Ld:
+                shape, dims, rmk = "A", {"A": run - 2 * cf}, f"@ {s} c/c, straight (Ld = {Ld:.0f} ≤ {proj:.0f} mm)"
+            else:
+                leg = min(leg_cap, max(12 * phi, round((Ld - proj - 8 * phi) / 5) * 5))
+                shape, dims = "U", {"A": run - 2 * cf, "B": leg, "C": leg}
+                rmk = f"@ {s} c/c, ends bent up {leg:.0f} mm (Ld {Ld:.0f} > {proj:.0f} mm beyond face)"
+                if Ld - proj - 8 * phi > leg_cap:
+                    notes.append(f"{mem}: anchorage along {dirn} is short even with bent-up ends — "
+                                 "use smaller bars at closer spacing.")
+            layer = "bottom layer" if dirn == "L" else "second layer"
+            rows.append(Bar(mem, f"F{gi}-{1 if dirn == 'L' else 2}", f"Mat along {dirn} ({layer})", phi, shape,
+                            dims, n, len(fs), rmk, kind="footing"))
+    others = [f for f in res["footings"] if f.get("type") not in ("Isolated",) and f.get("steel_kg")]
+    lump = sum(f.get("steel_kg", 0) + sum(st.get("steel_kg", 0) for st in (f.get("straps") or [])) for f in others)
+    if others:
+        notes.append(f"{len(others)} combined / strap / special footing(s) ({', '.join(f['id'] for f in others)}) "
+                     f"are not scheduled bar-by-bar yet — {lump:.0f} kg taken from the footing design.")
+    return {"bars": rows, "notes": notes, "lump_kg": lump}
+
+
 # ------------------------------------------------------------------ whole building
 def building_bbs(b, res: dict, ductile: bool) -> dict:
     beams = []
@@ -637,7 +828,8 @@ def building_bbs(b, res: dict, ductile: bool) -> dict:
             continue
         slabs.append(detail_slabs(b, panels, lvl, beam_bw=b.beam_b if hasattr(b, "beam_b") else 230.0,
                                   n_members=n))
-    return {"beams": beams, "slabs": slabs}
+    return {"beams": beams, "slabs": slabs, "columns": detail_columns(b, res, ductile),
+            "footings": detail_footings(b, res)}
 
 
 def all_bars(det: dict) -> list[Bar]:
@@ -646,7 +838,18 @@ def all_bars(det: dict) -> list[Bar]:
         out += d["bars"]
     for s in det["slabs"]:
         out += s["bars"]
+    for c in det.get("columns", {}).get("types", []):
+        out += c["bars"]
+    out += det.get("footings", {}).get("bars", [])
     return out
+
+
+def steel_by_member(det: dict) -> dict:
+    """kg (without wastage) per member group, for the estimate."""
+    return {"Footings": sum(x.kg for x in det["footings"]["bars"]) + det["footings"]["lump_kg"],
+            "Columns": sum(x.kg for c in det["columns"]["types"] for x in c["bars"]),
+            "Beams": sum(x.kg for d in det["beams"] for x in d["bars"]),
+            "Slabs": sum(x.kg for s in det["slabs"] for x in s["bars"])}
 
 
 def summary(bars: list[Bar], wastage: float = 0.0) -> list[dict]:

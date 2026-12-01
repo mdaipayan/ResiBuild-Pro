@@ -76,9 +76,24 @@ def results():
     return _run(st.session_state.building.to_json())
 
 
+def bbs():
+    """Detailed bar bending schedule for the current building (fast, ~ms)."""
+    from core.detailing import building_bbs
+    from core.framedesign import ductile_on
+    b = st.session_state.building
+    return building_bbs(b, results(), ductile_on(b))
+
+
 def quantities():
     b = st.session_state.building
-    return take_off(b, results(), staircase_m3_per_storey=st.session_state.stair_m3)
+    steel = None
+    if st.session_state.get("steel_from_bbs", True):
+        from core.detailing import steel_by_member
+        try:
+            steel = steel_by_member(bbs())
+        except Exception:          # never let detailing break the estimate
+            steel = None
+    return take_off(b, results(), staircase_m3_per_storey=st.session_state.stair_m3, steel_bbs=steel)
 
 
 def learn_steps(steps, title="Show step-by-step calculation"):

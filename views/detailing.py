@@ -4,12 +4,12 @@ import pandas as pd
 import streamlit as st
 
 from core import detailing as dt
-from core.detailing_draw import beam_elevation, beam_section, slab_plan
+from core.detailing_draw import beam_elevation, beam_section, column_elevation, column_section, slab_plan
 from core.framedesign import ductile_on
 from ui.state import keep, kv, results
 
 st.title("🧾 Detailing & bar bending schedule")
-st.caption("Beams and slabs · SP 34 (curtailment, schedule layout) · IS 2502 (bends, hooks, cutting lengths, "
+st.caption("Beams, slabs, columns, footings · SP 34 (curtailment, schedule layout) · IS 2502 (bends, hooks, cutting lengths, "
            "tolerances) · IS 456 Cl. 26 (anchorage, laps) · IS 13920 Amd 1–2 (hooks 8φ ≥ 75 mm, laps, links).")
 b = st.session_state.building
 res = results()
@@ -34,7 +34,8 @@ def _detail(_b, _res, ductile, key):
 det = _detail(b, res, ductile, (repr(b), ductile, res.get("n_members"), res.get("basis")))
 bars = dt.all_bars(det)
 
-t1, t2, t3, t4 = st.tabs(["📏 Beams", "🟦 Slabs", "🧮 BBS & totals", "📚 Rules used"])
+t1, t2, t5, t6, t3, t4 = st.tabs(["📏 Beams", "🟦 Slabs", "🏛️ Columns", "🟫 Footings", "🧮 BBS & totals",
+                                   "📚 Rules used"])
 
 with t1:
     levels = list(dict.fromkeys(d["line"].level for d in det["beams"]))
@@ -69,13 +70,48 @@ with t2:
                    "Top bars over a shared edge are listed once, under the panel on the west/south side.")
         st.dataframe(pd.DataFrame([x.row() for x in sd["bars"]]), hide_index=True, width="stretch")
 
+with t5:
+    cols = det["columns"]
+    if not cols["types"]:
+        st.info("No column could be detailed (check the column design page).")
+    else:
+        names = [c["name"] for c in cols["types"]]
+        nm = st.selectbox("Column type (identical columns grouped)", names, key="dt_col")
+        ct = next(c for c in cols["types"] if c["name"] == nm)
+        e1, e2 = st.columns([2, 1])
+        e1.image(column_elevation(ct, b), width="stretch")
+        with e2:
+            st.image(column_section(ct))
+            st.markdown(f"- Lap length **{ct['lap']:.0f} mm** (max of Ld, 30φ)\n"
+                        f"- Starter bars rest on the footing mat with a **{ct['foot']:.0f} mm** leg\n"
+                        f"- Top bars bent **{ct['head']:.0f} mm** into the roof beam")
+            if ct["ductile"]:
+                st.markdown("- Yellow = special confining hoops (IS 13920 cl. 7.4): lo at both ends, "
+                            "through the joint and 300 mm into the footing")
+        st.dataframe(pd.DataFrame([x.row() for x in ct["bars"]]), hide_index=True, width="stretch")
+    for n in cols["notes"]:
+        st.warning(n)
+
+with t6:
+    ft = det["footings"]
+    if ft["bars"]:
+        st.dataframe(pd.DataFrame([x.row() for x in ft["bars"]]), hide_index=True, width="stretch")
+        st.caption("Bars along L go in the bottom layer. Ends are bent up only where the bar beyond the column "
+                   "face is shorter than Ld. Column starter bars: see the Columns tab.")
+    for n in ft["notes"]:
+        st.info(n)
+
 with t3:
     summ = pd.DataFrame(dt.summary(bars, wastage / 100))
     tot = summ["Weight (kg)"].sum()
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Steel in beams (kg)", f"{sum(x.kg for d in det['beams'] for x in d['bars']):,.0f}")
-    k2.metric("Steel in slabs (kg)", f"{sum(x.kg for s in det['slabs'] for x in s['bars']):,.0f}")
-    k3.metric(f"Total incl. {wastage:.0f}% (kg)", f"{tot * (1 + wastage / 100):,.0f}")
+    by = dt.steel_by_member(det)
+    k = st.columns(5)
+    for col_, (lab, v) in zip(k, by.items()):
+        col_.metric(f"{lab} (kg)", f"{v:,.0f}")
+    k[4].metric(f"Total incl. {wastage:.0f}% (kg)", f"{(sum(by.values())) * (1 + wastage / 100):,.0f}")
+    if det["footings"]["lump_kg"]:
+        st.caption(f"Footings include {det['footings']['lump_kg']:.0f} kg of combined/strap footings taken from "
+                   "the footing design (not bar-by-bar).")
     st.dataframe(summ, hide_index=True, width="stretch")
     full = pd.DataFrame([x.row() for x in bars])
     with st.expander("Full bar bending schedule", expanded=False):
@@ -90,6 +126,10 @@ with t3:
         summ.to_excel(xw, sheet_name="Summary", index=False)
         pd.DataFrame([x.row() for d in det["beams"] for x in d["bars"]]).to_excel(xw, sheet_name="Beams", index=False)
         pd.DataFrame([x.row() for s in det["slabs"] for x in s["bars"]]).to_excel(xw, sheet_name="Slabs", index=False)
+        pd.DataFrame([x.row() for c in det["columns"]["types"] for x in c["bars"]]).to_excel(
+            xw, sheet_name="Columns", index=False)
+        if det["footings"]["bars"]:
+            pd.DataFrame([x.row() for x in det["footings"]["bars"]]).to_excel(xw, sheet_name="Footings", index=False)
         for ws in xw.book.worksheets:
             for col in ws.columns:
                 ws.column_dimensions[col[0].column_letter].width = min(
@@ -129,7 +169,21 @@ Tie crossing bars with annealed binding wire of at least 0.9 mm; use one cover b
 - Corner torsion mesh 0.2 lx, ¾ of the largest mid-span steel (⅜ where one edge is continuous).
 - Chairs about 1 per m².
 
-**Limits of this version:** columns and footings are not yet detailed here; cranked (bent-up) bars are not
-used (straight bars only); bottom bars are not reduced in the edge strips. Always check the drawing
-before issuing it for construction.
+**Columns (IS 456 Cl. 26.5.3, IS 13920 Cl. 7.3–7.4, SP 34 Sec. 6):**
+- Bars start on the footing mat with an L-leg (anchorage Ld counted from the mat, 90° bend = 8φ) and end
+  in the roof beam with a bent leg.
+- Gravity frames: one lift per storey, lap max(Ld, 30φ) starting at floor level.
+- Ductile frames: laps only in the central half of a storey, half the bars at each of two staggered
+  positions (≥ 1.3 × lap apart), hoops ≤ 150 mm over laps; special confining hoops over lo at both ends,
+  through the joint and 300 mm into the footing.
+- Cross-ties: every intermediate bar when bars are more than 75 mm apart, otherwise alternate bars.
+- Identical columns (same size, bars, ties and footing depth) are grouped into one column type.
+
+**Footings (IS 456 Cl. 34):** isolated footings get a two-way bottom mat (bars along L at the bottom);
+ends are bent up when the bar beyond the column face is shorter than Ld. Combined and strap footings are
+taken as a weight from the footing design for now.
+
+**Limits of this version:** stairs are not scheduled (thumb rule in the estimate); combined/strap footings
+are not scheduled bar-by-bar; cranked bars are not used; slab bottom bars are not reduced in edge strips.
+Always check the drawing before issuing it for construction.
 """)

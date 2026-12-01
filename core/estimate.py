@@ -81,7 +81,7 @@ def _slab_steel_kg(panel: dict) -> float:
 
 
 def take_off(b: Building, res: dict, staircase_m3_per_storey: float = 1.6,
-             wastage_steel: float = 0.08) -> dict:
+             wastage_steel: float = 0.08, steel_bbs: dict | None = None, wastage_bbs: float = 0.03) -> dict:
     """Return a dict of quantities (with short descriptions of how they were found)."""
     q = {}
     notes = {}
@@ -180,6 +180,18 @@ def take_off(b: Building, res: dict, staircase_m3_per_storey: float = 1.6,
     q["steel_kg"] = sum(steel.values())
     q["steel_breakup"] = steel
     notes["steel_kg"] = f"From designed bars + {wastage_steel*100:.0f}% laps, chairs and wastage"
+    q["steel_source"] = "thumb"
+    if steel_bbs:
+        # bar bending schedule already counts laps, hooks, chairs and anchorages: only rolling/cutting margin
+        q["steel_thumb_kg"] = q["steel_kg"]
+        for k in ("Footings", "Columns", "Beams", "Slabs"):
+            if k in steel_bbs:
+                steel[k] = steel_bbs[k] * (1 + wastage_bbs)
+        q["steel_kg"] = sum(steel.values())
+        q["steel_source"] = "bbs"
+        notes["steel_kg"] = (f"Footings, columns, beams and slabs from the bar bending schedule (laps, hooks, chairs "
+                             f"included) + {wastage_bbs*100:.0f}% cutting/rolling margin; stairs by thumb rule "
+                             f"(90 kg/m³ + {wastage_steel*100:.0f}%)")
 
     # ---------- masonry ----------
     wall_h = b.floor_height - b.beam_size(True, 1)[1] / 1000
