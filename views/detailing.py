@@ -34,6 +34,32 @@ def _detail(_b, _res, ductile, key):
 det = _detail(b, res, ductile, (repr(b), ductile, res.get("n_members"), res.get("basis")))
 bars = dt.all_bars(det)
 
+with st.expander("📐 Site drawing set (PDF, A3) — notes, layout, beams, slabs, columns, bar bending schedule"):
+    from datetime import date as _date
+    from core.sitepdf import build as _site_pdf
+    s1, s2, s3, s4 = st.columns(4)
+    client = s1.text_input("Client name", kv("sd_client", ""), key="sd_client_w")
+    keep("sd_client", client)
+    dno = s2.text_input("Drawing number prefix", kv("sd_dno", "S"), key="sd_dno_w")
+    keep("sd_dno", dno)
+    rev = s3.text_input("Revision", kv("sd_rev", "R0"), key="sd_rev_w")
+    keep("sd_rev", rev)
+    purp = s4.selectbox("Issued for", ["FOR CONSTRUCTION", "FOR APPROVAL", "FOR TENDER", "PRELIMINARY"],
+                        key="sd_purpose")
+    n_rev = res.get("n_revise", 0)
+    if n_rev and purp == "FOR CONSTRUCTION":
+        st.error(f"{n_rev} member(s) are marked REVISE — fix them before issuing drawings for construction.")
+    if st.button("Prepare drawing set", type="primary", disabled=bool(n_rev and purp == "FOR CONSTRUCTION")):
+        with st.spinner("Drawing sheets…"):
+            st.session_state["_site_pdf"] = _site_pdf(b, res, ductile, client=client, drawing_no=dno,
+                                                      revision=rev, issue_date=_date.today(), purpose=purp)
+    if st.session_state.get("_site_pdf"):
+        st.download_button("⬇️ Download site drawings (PDF)", st.session_state["_site_pdf"],
+                           f"{b.name.replace(' ', '_')}_structural_{rev}.pdf", "application/pdf")
+        st.caption("Sheets: general notes and index · column & footing layout with schedules · beam elevations "
+                   "and sections · slab plans · column elevations and sections · full bar bending schedule. "
+                   "Print on A3; sign each sheet before issue.")
+
 t1, t2, t5, t6, t3, t4 = st.tabs(["📏 Beams", "🟦 Slabs", "🏛️ Columns", "🟫 Footings", "🧮 BBS & totals",
                                    "📚 Rules used"])
 

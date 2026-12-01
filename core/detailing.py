@@ -691,8 +691,8 @@ def detail_columns(b, res: dict, ductile: bool) -> dict:
         (bc, Dc), n, phi, tphi, pitch, p_end, lo, Df = key
         Df = Df or 450
         nm = len(names)
-        mem = f"Column type C{gi} ({', '.join(names)})"
-        tag = f"C{gi}-"
+        mem = f"Column type CT{gi} ({', '.join(names)})"
+        tag = f"CT{gi}-"
         cnt = iter(range(1, 99))
         rows: list[Bar] = []
         Ld = code.dev_length(phi, fy, fck)
@@ -805,7 +805,7 @@ def detail_footings(b, res: dict) -> dict:
         col = next((c for c in res["columns"] if c["column"] == fs[0]["column"]), None)
         bc, Dc = col["size"] if col else (b.col_b, b.col_D)
         Ld = code.dev_length(phi, b.fy, b.fck)
-        mem = f"Footing type F{gi} ({', '.join(f['id'] for f in fs)})"
+        mem = f"Footing type FT{gi} ({', '.join(f['id'] for f in fs)})"
         leg_cap = D - 2 * cf - 2 * phi
         for dirn, run, across, cdim in (("L", Lm, Bm, Dc), ("B", Bm, Lm, bc)):
             proj = (run - cdim) / 2 - cf                       # bar length available beyond the column face
@@ -820,7 +820,7 @@ def detail_footings(b, res: dict) -> dict:
                     notes.append(f"{mem}: anchorage along {dirn} is short even with bent-up ends — "
                                  "use smaller bars at closer spacing.")
             layer = "bottom layer" if dirn == "L" else "second layer"
-            rows.append(Bar(mem, f"F{gi}-{1 if dirn == 'L' else 2}", f"Mat along {dirn} ({layer})", phi, shape,
+            rows.append(Bar(mem, f"FT{gi}-{1 if dirn == 'L' else 2}", f"Mat along {dirn} ({layer})", phi, shape,
                             dims, n, len(fs), rmk, kind="footing"))
     others = [f for f in res["footings"] if f.get("type") not in ("Isolated",) and f.get("steel_kg")]
     lump = sum(f.get("steel_kg", 0) + sum(st.get("steel_kg", 0) for st in (f.get("straps") or [])) for f in others)

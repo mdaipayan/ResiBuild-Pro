@@ -300,3 +300,65 @@ def column_section(ct: dict) -> bytes:
     ax.axis("off")
     ax.set_title(f"{bc:.0f} × {Dc:.0f}: {n}-{phi}φ", fontsize=9)
     return _png(fig)
+
+
+def layout_plan(b, res: dict, det: dict) -> bytes:
+    """Column and footing layout: grids with dimensions, column types, footing outlines and marks."""
+    Xg = [0.0]
+    for s in b.x_spans:
+        Xg.append(Xg[-1] + s)
+    Yg = [0.0]
+    for s in b.y_spans:
+        Yg.append(Yg[-1] + s)
+    W, H = Xg[-1], Yg[-1]
+    fig, ax = plt.subplots(figsize=(11, 11 * (H + 3) / (W + 3)))
+    col_type = {}
+    for ct in det["columns"]["types"]:
+        tag = ct["name"].split()[2]
+        for n in ct["names"]:
+            col_type[n] = tag
+    ftg_type = {}
+    for x in det["footings"]["bars"]:
+        tag = x.member.split()[2]
+        for fid in x.member.split("(")[1].rstrip(")").split(", "):
+            ftg_type[fid] = tag
+    palette = ["#1565C0", "#C62828", "#2E7D32", "#EF6C00", "#6A1B9A", "#00838F", "#AD1457", "#4E342E"]
+    types = sorted(set(col_type.values()))
+    for x in Xg:
+        ax.plot([x, x], [-0.9, H + 0.9], color="#90A4AE", lw=0.7, ls="-.")
+    for y in Yg:
+        ax.plot([-0.9, W + 0.9], [y, y], color="#90A4AE", lw=0.7, ls="-.")
+    for i, x in enumerate(Xg):
+        ax.add_patch(Circle((x, H + 1.15), 0.22, fc="white", ec="k", lw=0.8))
+        ax.text(x, H + 1.15, str(i + 1), ha="center", va="center", fontsize=9, fontweight="bold")
+    for j, y in enumerate(Yg):
+        ax.add_patch(Circle((-1.15, y), 0.22, fc="white", ec="k", lw=0.8))
+        ax.text(-1.15, y, chr(65 + j), ha="center", va="center", fontsize=9, fontweight="bold")
+    for i in range(len(b.x_spans)):
+        ax.annotate("", (Xg[i], -1.0), (Xg[i + 1], -1.0), arrowprops=dict(arrowstyle="<->", lw=0.7))
+        ax.text((Xg[i] + Xg[i + 1]) / 2, -1.08, f"{b.x_spans[i] * 1000:.0f}", ha="center", va="top", fontsize=8)
+    for j in range(len(b.y_spans)):
+        ax.annotate("", (W + 1.0, Yg[j]), (W + 1.0, Yg[j + 1]), arrowprops=dict(arrowstyle="<->", lw=0.7))
+        ax.text(W + 1.08, (Yg[j] + Yg[j + 1]) / 2, f"{b.y_spans[j] * 1000:.0f}", ha="left", va="center",
+                fontsize=8, rotation=90)
+    for f in res["footings"]:
+        poly = f.get("polygon")
+        if not poly:
+            continue
+        xs, ys = zip(*(list(poly) + [poly[0]]))
+        ax.plot(xs, ys, color="#8D6E63", lw=1.0, ls="--")
+        tag = ftg_type.get(f["id"], f["id"])
+        ax.text(min(xs) + 0.05, min(ys) + 0.05, tag, fontsize=7, color="#6D4C41", va="bottom")
+    for c in res["columns"]:
+        cb, cD = (c.get("size") or (b.col_b, b.col_D))
+        tag = col_type.get(c["column"], "?")
+        colr = palette[types.index(tag) % len(palette)] if tag in types else "#9E9E9E"
+        # col_D is along X (beam convention)
+        ax.add_patch(Rectangle((c["x"] - cD / 2000, c["y"] - cb / 2000), cD / 1000, cb / 1000, fc=colr, ec="k", lw=0.6))
+        ax.text(c["x"] + 0.18, c["y"] + 0.18, f"{c['column']}\n{tag}", fontsize=7, color=colr, fontweight="bold")
+    ax.set_xlim(-1.6, W + 1.6)
+    ax.set_ylim(-1.6, H + 1.6)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title("Column and footing layout (grid dimensions in mm, centre to centre)", fontsize=10, loc="left")
+    return _png(fig)

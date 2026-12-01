@@ -783,3 +783,19 @@ def test_corner_balcony_offcentre_load_and_compat_torsion():
     sp0 = next(x for x in r["beams"] if x["line"].name == "Beam A (X-dir) – Floor 1")["spans"][1]
     assert spc["shear"]["torsion"]["Tu"] >= sp0["shear"]["torsion"]["Tu"]
     assert math.isclose(spc["shear"]["torsion"]["Tu"], sp0["shear"]["torsion"]["Tu"] + spc["frame_env"]["T"], rel_tol=1e-6)
+
+
+def test_site_drawing_set_pdf():
+    import pymupdf
+    from core import sitepdf
+    b = Building()
+    res = run_all(b)
+    pdf = sitepdf.build(b, res, False, client="Test Client", drawing_no="T")
+    doc = pymupdf.open(stream=pdf)
+    text = "".join(p.get_text() for p in doc)
+    assert doc.page_count >= 6
+    for s in ("GENERAL NOTES", "DRAWING INDEX", "COLUMN SCHEDULE", "FOOTING SCHEDULE", "Test Client",
+              f"T-01 of {doc.page_count}"):
+        assert s in text, s
+    w, h = doc[0].rect.width, doc[0].rect.height
+    assert abs(w / 2.83465 - 420) < 1 and abs(h / 2.83465 - 297) < 1          # A3 landscape
